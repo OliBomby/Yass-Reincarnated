@@ -28,6 +28,7 @@ import org.apache.commons.io.FileUtils;
 import org.apache.commons.io.FilenameUtils;
 import org.apache.commons.lang3.ArrayUtils;
 import org.apache.commons.lang3.StringUtils;
+import org.apache.commons.lang3.math.NumberUtils;
 import org.apache.commons.lang3.tuple.ImmutablePair;
 import org.apache.commons.lang3.tuple.Pair;
 import yass.alignment.*;
@@ -1713,14 +1714,14 @@ public class YassActions implements DropTargetListener {
     final Action setStartHere = new AbstractAction(I18.get("tool_audio_start_here")) {
         public void actionPerformed(ActionEvent e) {
             int n = sheet.getPlayerPosition();
-            long t = sheet.fromTimeline(n);
+            long t = sheet.editTimeAt(n);
             setStart((int) t);
         }
     };
     final Action setEndHere = new AbstractAction(I18.get("tool_audio_end_here")) {
         public void actionPerformed(ActionEvent e) {
             int n = sheet.getPlayerPosition();
-            long t = sheet.fromTimeline(n);
+            long t = sheet.editTimeAt(n);
             setEndMillis((int) t);
         }
     };
@@ -1969,15 +1970,14 @@ public class YassActions implements DropTargetListener {
     };
     final Action recalcBpm = new AbstractAction(I18.get("edit_bpm_recalc")) {
         public void actionPerformed(ActionEvent e) {
-            double newBpm = 0;
             JTextField bpmField = sheet.getSongHeader().getBpmField();
             if (bpmField != null && bpmField.getText() != null) {
                 String strBpm = bpmField.getText().replace(",", ".");
-                if (Double.parseDouble(strBpm) > 0) {
-                    newBpm = Double.parseDouble(bpmField.getText());
-                }
-                for (YassTable t : getOpenTables(table)) {
-                    t.recalcBPM(newBpm);
+                if (NumberUtils.isParsable(strBpm) && TempoMap.validBpm(Double.parseDouble(strBpm))) {
+                    double newBpm = Double.parseDouble(strBpm);
+                    for (YassTable t : getOpenTables(table)) {
+                        t.recalcBPM(newBpm);
+                    }
                 }
                 bpmField.setText(String.valueOf(table.getBPM()));
             }
@@ -4200,8 +4200,7 @@ public class YassActions implements DropTargetListener {
             Point viewportBeforeUndo = sheet != null ? new Point(sheet.getViewPosition()) : null;
             lyrics.undoRedoWhileEditing(() -> {
                 table.undoRows();
-                checkData(table, false, true);
-                updateGapBpm(false);
+                refreshAfterHistoryChange();
             });
             restoreSheetViewportAfterUndoRedo(viewportBeforeUndo);
         }
@@ -4212,12 +4211,21 @@ public class YassActions implements DropTargetListener {
             Point viewportBeforeRedo = sheet != null ? new Point(sheet.getViewPosition()) : null;
             lyrics.undoRedoWhileEditing(() -> {
                 table.redoRows();
-                checkData(table, false, true);
-                updateGapBpm(false);
+                refreshAfterHistoryChange();
             });
             restoreSheetViewportAfterUndoRedo(viewportBeforeRedo);
         }
     };
+
+    private void refreshAfterHistoryChange() {
+        if (table.getDuetTrack() > 0) {
+            for (YassTable track : getOpenTables(table)) {
+                track.setBpmChanges(table.getTempoMap().changes());
+            }
+        }
+        checkData(table, false, true);
+        updateGapBpm(false);
+    }
 
     private void restoreSheetViewportAfterUndoRedo(Point viewportBeforeAction) {
         if (sheet == null || viewportBeforeAction == null) {
@@ -9876,7 +9884,8 @@ public class YassActions implements DropTargetListener {
         }
 
         long targetMs = Math.max(minTargetMs, result.getAsLong());
-        int targetBeat = table.msToBeat(targetMs);
+        int targetBeat = table.getTempoMap().changes().isEmpty() ? table.msToBeat(targetMs)
+                : Math.max(table.msToBeat(minTargetMs), (int) Math.round(table.msToBeatExact(targetMs)));
         int sourceBeat = table.getRowAt(firstAffectedRow).getBeatInt();
         int deltaBeat = targetBeat - sourceBeat;
         if (deltaBeat == 0) {
@@ -9904,7 +9913,8 @@ public class YassActions implements DropTargetListener {
         if (rowCount <= 0) {
             return -1;
         }
-        int sourceBeat = table.msToBeat(sourceMs);
+        int sourceBeat = table.getTempoMap().changes().isEmpty() ? table.msToBeat(sourceMs)
+                : (int) Math.round(table.msToBeatExact(sourceMs));
         for (int row = 0; row < rowCount; row++) {
             YassRow current = table.getRowAt(row);
             if (current == null || !current.isNoteOrPageBreak()) {
@@ -9978,7 +9988,7 @@ public class YassActions implements DropTargetListener {
         }
         long maxMs = getLastNoteEndMs();
         long clampedMs = Math.max(0L, Math.min(requestedMs, maxMs > 0L ? maxMs : requestedMs));
-        int targetX = sheet.toTimeline(clampedMs);
+        int targetX = sheet.snapTimelineX(sheet.toTimeline(clampedMs));
         sheet.setPlayerPosition(targetX);
         Point currentView = sheet.getViewPosition();
         Rectangle visible = sheet.getVisibleRect();

@@ -89,7 +89,7 @@ public class YassTimeStats extends YassStats {
             return 0;
         }
 
-        Vector<Integer> lengths = new Vector<>();
+        Vector<Double> lengths = new Vector<>();
 
         int i = 0;
         int n = t.getRowCount() - 1;
@@ -100,8 +100,7 @@ public class YassTimeStats extends YassStats {
                 continue;
             }
             if (r.isNote()) {
-                int length = r.getLengthInt();
-                lengths.addElement(new Integer(length));
+                lengths.addElement(t.beatToMs(r.getBeatInt() + r.getLengthInt()) - t.beatToMs(r.getBeatInt()));
             }
             i++;
         }
@@ -110,21 +109,20 @@ public class YassTimeStats extends YassStats {
             return 0;
         }
 
-        int beatCount1 = 0;
-        int beatCount2 = 0;
-        int beatCount3 = 0;
+        double ms1 = 0;
+        double ms2 = 0;
+        double ms3 = 0;
         int dlen = lengths.size();
         int dlen2 = dlen / 2;
         for (int d = 0; d < dlen2; d++) {
-            beatCount1 += lengths.elementAt(d).intValue();
-            beatCount2 += lengths.elementAt(d + dlen / 4).intValue();
-            beatCount3 += lengths.elementAt(Math.min(d + dlen2, dlen)).intValue();
+            ms1 += lengths.elementAt(d);
+            ms2 += lengths.elementAt(d + dlen / 4);
+            ms3 += lengths.elementAt(Math.min(d + dlen2, dlen));
         }
 
-        float beat_to_sec = (4 * bpm) / 60f;
-        float firsthalf = (dlen2 / (float) beatCount1) * beat_to_sec;
-        float middle = (dlen2 / (float) beatCount2) * beat_to_sec;
-        float secondhalf = (dlen2 / (float) beatCount3) * beat_to_sec;
+        float firsthalf = (float) (dlen2 * 1000d / ms1);
+        float middle = (float) (dlen2 * 1000d / ms2);
+        float secondhalf = (float) (dlen2 * 1000d / ms3);
 
         return Math.max(firsthalf, Math.max(middle, secondhalf));
     }
@@ -163,9 +161,10 @@ public class YassTimeStats extends YassStats {
                 lastr = r;
             }
             if (r.isPageBreak() || r.isEnd()) {
-                int pagelen = lastr != null ? lastr.getBeatInt() + lastr.getLengthInt() - startbeat : 0;
+                double pagelen = lastr != null
+                        ? t.beatToMs(lastr.getBeatInt() + lastr.getLengthInt()) - t.beatToMs(startbeat) : 0;
                 if (pagelen > 0) {
-                    ratios.addElement(new Float(notes / (float) pagelen));
+                    ratios.addElement((float) (notes * 1000d / pagelen));
                 }
                 notes = 0;
             }
@@ -187,10 +186,9 @@ public class YassTimeStats extends YassStats {
             ratio3 += ratios.elementAt(Math.min(d + dlen2, dlen)).floatValue();
         }
 
-        float beat_to_sec = (4 * bpm) / 60f;
-        float firsthalf = ratio1 / dlen2 * beat_to_sec;
-        float middle = ratio2 / dlen2 * beat_to_sec;
-        float secondhalf = ratio3 / dlen2 * beat_to_sec;
+        float firsthalf = ratio1 / dlen2;
+        float middle = ratio2 / dlen2;
+        float secondhalf = ratio3 / dlen2;
 
         return Math.max(firsthalf, Math.max(middle, secondhalf));
     }
@@ -205,7 +203,7 @@ public class YassTimeStats extends YassStats {
     public void calcStats(YassSong s, YassTable t) {
         if (s == null || t == null)
             return;
-        int pagelenmax = 0;
+        double pagelenmax = 0;
         float notelen = 0;
         float pagelensec;
         float notelenms;
@@ -228,11 +226,6 @@ public class YassTimeStats extends YassStats {
         int pagestart = 0;
         int pageend = 0;
 
-        // beat = (int) ((ms - gap) * 4 * bpm / (60 * 1000))
-        float bpm = (float) t.getBPM();
-        float gap = (float) t.getGap();
-        float beat_to_ms = 60 * 1000 / (4 * bpm);
-        //double ms = gap + beat * beat_to_ms;
 
         while (i <= n) {
             YassRow r = t.getRowAt(i);
@@ -250,39 +243,35 @@ public class YassTimeStats extends YassStats {
                     pagestart = beat;
                     newpage = false;
                 } else {
-                    int dist = Math.abs(beat - pageend);
-                    if (dist > 1000) {
-                        //System.out.print("high notes distance (" + dist + "): ");
-                        //System.out.println(t.getArtist() + " - " + t.getTitle());
-                    }
-                    notesgap += dist;
+                    notesgap += Math.abs(t.beatToMs(beat) - t.beatToMs(pageend));
                 }
                 pageend = beat + len;
-                notelen += len;
-                if (len * beat_to_ms > 1000) {
+                double durationMs = t.beatToMs(pageend) - t.beatToMs(beat);
+                notelen += durationMs;
+                if (durationMs > 1000) {
                     holds1sec++;
                 }
-                if (len * beat_to_ms > 3000) {
+                if (durationMs > 3000) {
                     holds3sec++;
                 }
-                if (len * beat_to_ms < 50) {
+                if (durationMs < 50) {
                     shorts50ms++;
                 }
-                if (len * beat_to_ms < 100) {
+                if (durationMs < 100) {
                     shorts100ms++;
                 }
             }
             if (r.isPageBreak() || r.isEnd()) {
                 pages++;
-                int pagelen = pageend - pagestart;
+                double pagelen = t.beatToMs(pageend) - t.beatToMs(pagestart);
                 pagelenmax = Math.max(pagelen, pagelenmax);
                 newpage = true;
             }
             i++;
         }
         notelen = notes > 0 ? (notelen / (float) notes) : 0;
-        pagelensec = (pagelenmax * beat_to_ms) / 1000f;
-        notelenms = (int) (notelen * beat_to_ms);
+        pagelensec = (float) (pagelenmax / 1000d);
+        notelenms = (int) notelen;
 
         if (notes > 0) {
             shorts50ms = 100 * shorts50ms / (float) notes;
@@ -292,7 +281,7 @@ public class YassTimeStats extends YassStats {
         }
 
         notesgap = notes - pages > 0 ? notesgap / (float) (notes - pages) : 0;
-        notesgapms = (int) (notesgap * beat_to_ms);
+        notesgapms = (int) notesgap;
 
         speedlen = lengthPerSecond(t);
         speeddist = notesPerSecond(t);

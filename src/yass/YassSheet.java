@@ -275,7 +275,6 @@ public class YassSheet extends JPanel implements YassPlaybackRenderer, Scrollabl
     private double uiScale = 1.0;
     private static final int PITCH_LINE_AMPLITUDE_GATE = 6;
     private int dragOffsetX = 0, dragOffsetY = 0, slideX = 0;
-    private double dragOffsetXRatio = 0;
     private boolean middlePanActive = false;
     private int middlePanStartX = 0;
     private int middlePanStartY = 0;
@@ -286,7 +285,6 @@ public class YassSheet extends JPanel implements YassPlaybackRenderer, Scrollabl
     private final Cursor panCursor;
     private boolean centerDragPreviewActive = false;
     private int centerDragPreviewRow = -1;
-    private double centerDragOriginalRectX = 0;
     private double centerDragOriginalRectY = 0;
     private final Map<Integer, Point> centerDragOriginalPositions = new HashMap<>();
     private int centerDragStartBeat = 0;
@@ -299,14 +297,12 @@ public class YassSheet extends JPanel implements YassPlaybackRenderer, Scrollabl
     private boolean pan = false, isPlaying = false, isTemporaryStop = false;
     private VerticalPitchViewMode verticalPitchViewMode = VerticalPitchViewMode.RELATIVE_PAGE;
     private double bpm = -1;
-    private double gap = 0;
-    private double beatgap = 0;
     private Timer timelineTooltipTimer;
     private MouseEvent pendingTimelineTooltipEvent;
     private String pendingTimelineTooltipText;
     private double duration = -1;
     private int outgap = 0;
-    private double cutPercent = .5;
+    private int cutBeat;
     private BufferedImage image;
     private boolean imageChanged = true;
     private int imageX = -1;
@@ -641,6 +637,9 @@ public class YassSheet extends JPanel implements YassPlaybackRenderer, Scrollabl
             }
             if (r != null) {
                 boolean isNote = !r.isType(YassRectangle.GAP) && !r.isType(YassRectangle.START) && !r.isType(YassRectangle.END);
+                YassRow hovered = table.getRowAt(i);
+                double leftWidth = hovered != null && hovered.isNote() ? localBeatWidth(hovered.getBeatInt()) : wSize;
+                double rightWidth = hovered != null && hovered.isNote() ? localBeatWidth(hovered.getBeatInt() + hovered.getLengthInt() - 1) : wSize;
                 if (r.isPageBreak()) {
                     if (x > r.x - 5 && x < r.x + 5 && !autoTrim
                         && y >= TOP_LINE) {
@@ -660,7 +659,7 @@ public class YassSheet extends JPanel implements YassPlaybackRenderer, Scrollabl
                             table.updatePlayerPosition();
                         }
                     }
-                    int dragw = r.width > Math.max(wSize, 32) * 3 ? (int) Math.max(wSize, 32) : (r.width > 72 ? 24 : (r.width > 48 ? 16 : 5));
+                    int dragw = dragHandleWidth(r, i);
                     if (Math.abs(r.x - x) < dragw && r.width > 20) {
                         hiliteCue = LEFT;
                         hiliteAction = ACTION_CONTROL;
@@ -689,16 +688,16 @@ public class YassSheet extends JPanel implements YassPlaybackRenderer, Scrollabl
                     setCursor(Cursor.getPredefinedCursor(Cursor.MOVE_CURSOR));
                     repaint();
                     return;
-                } else if (isNote && r.x + wSize / 2 < x
-                        && x < r.x + r.width - wSize / 2
+                } else if (isNote && r.x + leftWidth / 2 < x
+                        && x < r.x + r.width - rightWidth / 2
                         && Math.abs(r.y - y) < hSize && r.width > 5) {
                     hilite = i;
                     hiliteCue = CUT;
-                    cutPercent = (x - r.x) / r.width;
+                    cutBeat = timelineToBeat(x);
                     setCursor(cutCursor);
                     repaint();
                     return;
-                } else if (isNote && r.x < x && x < r.x + wSize / 2
+                } else if (isNote && r.x < x && x < r.x + leftWidth / 2
                         && r.width > 5) {
                     if (Math.abs(r.y - y) < hSize) {
                         hilite = i;
@@ -707,7 +706,7 @@ public class YassSheet extends JPanel implements YassPlaybackRenderer, Scrollabl
                         repaint();
                         return;
                     }
-                } else if (isNote && r.x + r.width - wSize / 2 < x
+                } else if (isNote && r.x + r.width - rightWidth / 2 < x
                         && x < r.x + r.width && r.width > 5) {
                     if (Math.abs(r.y - y) < hSize) {
                         hilite = i;
@@ -802,11 +801,12 @@ public class YassSheet extends JPanel implements YassPlaybackRenderer, Scrollabl
         if (table == null || wSize == 0) {
             return null;
         }
-        int adjustedX = paintHeights ? timelineX - heightBoxWidth : timelineX;
-        double beatExact = adjustedX / wSize - beatgap;
-        double msExact = table.getGap() + beatExact * (60d * 1000d) / (4d * table.getBPM());
+        double msExact = fromTimelineExact(timelineX);
+        double beatExact = table.msToBeatExact(msExact);
         long timestampMs = Math.max(0L, Math.round(msExact));
-        return String.format(java.util.Locale.US, "<html>Beat: %.2f<br>Timestamp: %d ms</html>", beatExact, timestampMs);
+        String tempo = table.getTempoMap().changes().isEmpty() ? ""
+                : "<br>" + TempoMap.format(table.getTempoMap().bpmAt(beatExact)) + " BPM";
+        return String.format(java.util.Locale.US, "<html>Beat: %.2f<br>Timestamp: %d ms%s</html>", beatExact, timestampMs, tempo);
     }
     
     private void handleMouseDraggedImpl(MouseEvent e) {
@@ -921,8 +921,8 @@ public class YassSheet extends JPanel implements YassPlaybackRenderer, Scrollabl
             }
             if (left) {
                 // playerPos = px;
-                outPoint = px;
-                outSelect = fromTimeline(outPoint);
+                outPoint = snapTimelineX(px);
+                outSelect = editTimeAt(outPoint);
 
                 select.x = Math.min(inPoint, outPoint);
                 select.y = 0;
@@ -977,14 +977,12 @@ public class YassSheet extends JPanel implements YassPlaybackRenderer, Scrollabl
             return;
         }
 
-        long time = System.currentTimeMillis();
-        if (time - lastDragTime < 60)
+        long now = System.currentTimeMillis();
+        if (now - lastDragTime < 60)
             return;
-        lastDragTime = time;
+        lastDragTime = now;
         table.setPreventUndo(true);
         int pageMin = rr.getPageMin();
-        int x;
-        int dx;
         int y = py - dragOffsetY;
         int maxY = isAbsolutePitchViewEnabled() ? getVerticalRenderHeight() : dim.height;
         if (y < 0)
@@ -999,36 +997,18 @@ public class YassSheet extends JPanel implements YassPlaybackRenderer, Scrollabl
             logAbsolutePitchDrag("handleMouseDragged", rr, r, py, y, dy);
         }
         if (rr.isType(YassRectangle.GAP)) {
-            x = (int) ((px - dragOffsetXRatio * wSize));
-            if (paintHeights)
-                x -= heightBoxWidth;
-            double gapres = x / wSize;
-            double gap2 = gapres * 60 * 1000 / (4 * bpm);
-            gap2 = Math.round(gap2 / 10) * 10;
-            firePropertyChange("gap", null, (int) gap2);
+            // Moving the grid origin itself must remain independent of the current grid.
+            double time = fromTimelineExact(px - dragOffsetX + 10);
+            firePropertyChange("gap", null, (int) Math.round(time / 10) * 10);
             return;
         }
-        if (rr.isType(YassRectangle.START)) {
-            x = (int) ((px - dragOffsetXRatio * wSize));
-            if (paintHeights)
-                x -= heightBoxWidth;
-            double valres = x / wSize;
-            double val = valres * 60 * 1000 / (4 * bpm);
-            val = Math.round(val / 10) * 10;
-            firePropertyChange("start", null, (int) val);
-            return;
-        }
-        if (rr.isType(YassRectangle.END)) {
-            x = (int) ((px - dragOffsetXRatio * wSize));
-            if (paintHeights)
-                x -= heightBoxWidth;
-            double valres = x / wSize;
-            double val = valres * 60 * 1000 / (4 * bpm);
-            val = Math.round(val / 10) * 10;
-            table.clearSelection();
-            // quick hack
-            firePropertyChange("end", null, (int) val);
-            table.clearSelection();
+        if (rr.isType(YassRectangle.START) || rr.isType(YassRectangle.END)) {
+            boolean end = rr.isType(YassRectangle.END);
+            int marker = px - dragOffsetX + (end ? 5 : 0);
+            long time = editTimeAt(marker);
+            if (table.getTempoMap().changes().isEmpty()) time = Math.round(time / 10d) * 10;
+            firePropertyChange(end ? "end" : "start", null, (int) time);
+            if (end) table.clearSelection();
             return;
         }
 
@@ -1046,17 +1026,7 @@ public class YassSheet extends JPanel implements YassPlaybackRenderer, Scrollabl
         boolean isPageBreakMin = false;
         if (isPageBreak)
             isPageBreakMin = r.getBeatInt() == r.getSecondBeatInt();
-        if (!isPageBreakMin && dragMode == RIGHT) {
-            x = (int) (px - beatgap * wSize - 2 + wSize / 2);
-            if (paintHeights)
-                x -= heightBoxWidth;
-            dx = (int) Math.round(x / wSize);
-        } else {
-            x = (int) (px - beatgap * wSize - 2 - dragOffsetXRatio * wSize);
-            if (paintHeights)
-                x -= heightBoxWidth;
-            dx = (int) Math.round(x / wSize);
-        }
+        int dx = timelineToBeat(px - dragOffsetX - (isPageBreak ? 2 : 1));
         if (isPageBreakMin || dragMode == CENTER) {
             int oldx = r.getBeatInt();
             if (oldx != dx) {
@@ -1128,18 +1098,18 @@ public class YassSheet extends JPanel implements YassPlaybackRenderer, Scrollabl
                                 table.scrollRectToVisible(table.getCellRect(candidate, 0, true));
                                 table.updatePlayerPosition();
                                 inPoint = outPoint = playerPos;
-                                inSelect = fromTimeline(inPoint);
-                                outSelect = fromTimeline(outPoint);
+                                inSelect = editTimeAt(inPoint);
+                                outSelect = editTimeAt(outPoint);
                                 repaint();
                                 return;
                             }
                         }
                         table.clearSelection();
-                        inPoint = outPoint = e.getX();
-                        playerPos = e.getX();
+                        inPoint = outPoint = snapTimelineX(e.getX());
+                        playerPos = inPoint;
                         setPlayerPosition(playerPos);
-                        inSelect = fromTimeline(inPoint);
-                        outSelect = fromTimeline(outPoint);
+                        inSelect = editTimeAt(inPoint);
+                        outSelect = editTimeAt(outPoint);
                     }
                     repaint();
                     return;
@@ -1270,7 +1240,7 @@ public class YassSheet extends JPanel implements YassPlaybackRenderer, Scrollabl
                     int timelineTop = clip.y;
                     int timelineBottom = clip.y + TOP_BORDER;
                     if (left && y >= timelineTop && y <= timelineBottom) {
-                        setPlayerPosition(x);
+                        setPlayerPosition(snapTimelineX(x));
                         repaint();
                         return;
                     }
@@ -1366,7 +1336,11 @@ public class YassSheet extends JPanel implements YassPlaybackRenderer, Scrollabl
                     r = rect.elementAt(hilite);
                     table.setRowSelectionInterval(hilite, hilite);
                     switch (hiliteCue) {
-                        case CUT -> firePropertyChange("split", null, (x - r.x) / r.width);
+                        case CUT -> {
+                            YassRow note = table.getRowAt(hilite);
+                            double fraction = (timelineToBeat(x) - note.getBeatInt()) / (double) note.getLengthInt();
+                            if (fraction > 0 && fraction < 1) firePropertyChange("split", null, fraction);
+                        }
                         case JOIN_LEFT -> firePropertyChange("joinLeft", null, x - r.x);
                         case JOIN_RIGHT -> firePropertyChange("joinRight", null, (int) (x - r.x));
                     }
@@ -1390,7 +1364,6 @@ public class YassSheet extends JPanel implements YassPlaybackRenderer, Scrollabl
                     r = rect.elementAt(hit);
                     dragOffsetX = (int) (e.getX() - r.x);
                     dragOffsetY = (int) (e.getY() - r.y);
-                    dragOffsetXRatio = dragOffsetX / wSize;
                     return;
                 } else if (hiliteCue == SLIDE && left) {
                     YassTable t = getActiveTable();
@@ -1443,7 +1416,6 @@ public class YassSheet extends JPanel implements YassPlaybackRenderer, Scrollabl
                             hit = i;
                             dragOffsetX = (int) (e.getX() - r.x);
                             dragOffsetY = (int) (e.getY() - r.y);
-                            dragOffsetXRatio = dragOffsetX / wSize;
                             dragMode = CENTER;
                             applyPointSelection(i, e);
                             table.scrollRectToVisible(table.getCellRect(i, 0, true));
@@ -1463,14 +1435,15 @@ public class YassSheet extends JPanel implements YassPlaybackRenderer, Scrollabl
                         hit = i;
                         dragOffsetX = (int) (e.getX() - r.x);
                         dragOffsetY = (int) (e.getY() - r.y);
-                        dragOffsetXRatio = dragOffsetX / wSize;
-                        int dragw = r.width > Math.max(wSize, 32) * 3
-                                ? (int) Math.max(wSize, 32)
-                                : (r.width > 72 ? 24 : (r.width > 48 ? 16 : 5));
+                        int dragw = dragHandleWidth(r, i);
                         if (Math.abs(r.x - x) < dragw && r.width > 20) {
                             dragMode = LEFT;
                         } else if (Math.abs(r.x + r.width - x) < dragw && r.width > 20) {
                             dragMode = RIGHT;
+                            YassRow dragged = table.getRowAt(i);
+                            if (dragged.isNote()) {
+                                dragOffsetX = e.getX() - beatToTimeline(dragged.getBeatInt() + dragged.getLengthInt()) - 1;
+                            }
                         } else {
                             dragMode = CENTER;
                         }
@@ -1479,8 +1452,8 @@ public class YassSheet extends JPanel implements YassPlaybackRenderer, Scrollabl
                         table.updatePlayerPosition();
 
                         inPoint = outPoint = playerPos;
-                        inSelect = fromTimeline(inPoint);
-                        outSelect = fromTimeline(outPoint);
+                        inSelect = editTimeAt(inPoint);
+                        outSelect = editTimeAt(outPoint);
                         if (r.hasType(YassRectangle.GAP)) {
                             temporaryZoomOff = false;
                         }
@@ -1500,7 +1473,6 @@ public class YassSheet extends JPanel implements YassPlaybackRenderer, Scrollabl
                         hit = i;
                         dragOffsetX = (int) (e.getX() - r.x);
                         dragOffsetY = (int) (e.getY() - r.y);
-                        dragOffsetXRatio = dragOffsetX / wSize;
                         dragMode = CENTER;
 
                         table.setRowSelectionInterval(i, i);
@@ -1508,8 +1480,8 @@ public class YassSheet extends JPanel implements YassPlaybackRenderer, Scrollabl
                         table.updatePlayerPosition();
 
                         inPoint = outPoint = playerPos;
-                        inSelect = fromTimeline(inPoint);
-                        outSelect = fromTimeline(outPoint);
+                        inSelect = editTimeAt(inPoint);
+                        outSelect = editTimeAt(outPoint);
 
                         repaint();
                         break;
@@ -1526,14 +1498,13 @@ public class YassSheet extends JPanel implements YassPlaybackRenderer, Scrollabl
                                 hit = anchorRow;
                                 dragOffsetX = (int) (e.getX() - anchorRect.x);
                                 dragOffsetY = (int) (e.getY() - anchorRect.y);
-                                dragOffsetXRatio = dragOffsetX / wSize;
                                 dragMode = CENTER;
                                 applyPointSelection(anchorRow, e);
                                 table.scrollRectToVisible(table.getCellRect(anchorRow, 0, true));
                                 table.updatePlayerPosition();
                                 inPoint = outPoint = playerPos;
-                                inSelect = fromTimeline(inPoint);
-                                outSelect = fromTimeline(outPoint);
+                                inSelect = editTimeAt(inPoint);
+                                outSelect = editTimeAt(outPoint);
                                 beginCenterDragPreview(anchorRow, anchorRect, anchorNote);
                                 repaint();
                                 return;
@@ -1562,21 +1533,21 @@ public class YassSheet extends JPanel implements YassPlaybackRenderer, Scrollabl
                                 inPoint = outPoint = playerPos;
                             } else if (!(e.isShiftDown() || e.isControlDown() || e.isAltDown())) {
                                 table.clearSelection();
-                                inPoint = outPoint = e.getX();
+                                inPoint = outPoint = snapTimelineX(e.getX());
                                 playerPos = Math.min(inPoint, outPoint);
                                 setPlayerPosition(playerPos);
                             } else {
-                                inPoint = outPoint = e.getX();
+                                inPoint = outPoint = snapTimelineX(e.getX());
                             }
 
-                            inSelect = fromTimeline(inPoint);
-                            outSelect = fromTimeline(outPoint);
+                            inSelect = editTimeAt(inPoint);
+                            outSelect = editTimeAt(outPoint);
                             repaint();
                             return;
                         }
-                        inPoint = outPoint = e.getX();
-                        inSelect = fromTimeline(inPoint);
-                        outSelect = fromTimeline(outPoint);
+                        inPoint = outPoint = snapTimelineX(e.getX());
+                        inSelect = editTimeAt(inPoint);
+                        outSelect = editTimeAt(outPoint);
 
                         if (useSketching) {
                             startSketch();
@@ -2606,13 +2577,13 @@ public class YassSheet extends JPanel implements YassPlaybackRenderer, Scrollabl
             while (!r.isNote() && i <= j) {
                 r = table.getRowAt(++i);
             }
-            inSelect = fromTimeline(beatToTimeline(r.getBeatInt()));
+            inSelect = Math.round(table.beatToMs(r.getBeatInt()));
 
             r = table.getRowAt(j);
             while (!r.isNote() && j > i) {
                 r = table.getRowAt(--j);
             }
-            outSelect = fromTimeline(beatToTimeline(r.getBeatInt()
+            outSelect = Math.round(table.beatToMs(r.getBeatInt()
                     + r.getLengthInt()));
             createSnapshot();
         } else {
@@ -2703,8 +2674,6 @@ public class YassSheet extends JPanel implements YassPlaybackRenderer, Scrollabl
         snapshot = null;
         rect = null;
         table = null;
-        gap = 0;
-        beatgap = 0;
         outgap = 0;
         bpm = 120;
         setDuration(-1);
@@ -2975,7 +2944,7 @@ public class YassSheet extends JPanel implements YassPlaybackRenderer, Scrollabl
             lastAbsoluteViewportY = Integer.MIN_VALUE;
         }
 
-        if (hSize < 0 || (beatgap == 0 && gap != 0)) {
+        if (hSize < 0) {
             update();
         }
 
@@ -4220,6 +4189,45 @@ public class YassSheet extends JPanel implements YassPlaybackRenderer, Scrollabl
      *
      * @param g2 Description of the Parameter
      */
+    private void paintTempoChanges(Graphics2D g, int top) {
+        if (table.getTempoMap().changes().isEmpty()) return;
+        Color accent = tempoColor();
+        int lastRight = clip.x - 1;
+        for (var change : table.getTempoMap().changes().entrySet()) {
+            int x = beatToTimeline(change.getKey());
+            if (x < clip.x || x > clip.x + clip.width) continue;
+            g.setColor(accent);
+            g.fillRect(x - 1, top + 20, 2, TOP_BORDER - 20);
+            String label = TempoMap.format(change.getValue()) + " BPM";
+            int width = g.getFontMetrics().stringWidth(label) + 10;
+            int left = Math.max(clip.x, Math.min(x - width / 2, clip.x + clip.width - width));
+            if (left <= lastRight) continue;
+            g.fillRoundRect(left, top, width, 20, 6, 6);
+            g.setColor(darkMode ? Color.BLACK : Color.WHITE);
+            String beat = Integer.toString(change.getKey());
+            g.drawString(beat, left + (width - g.getFontMetrics().stringWidth(beat)) / 2, top + 9);
+            g.drawString(label, left + 5, top + 19);
+            lastRight = left + width;
+        }
+    }
+
+    private Color tempoColor() {
+        return darkMode ? new Color(103, 226, 218) : new Color(0, 104, 104);
+    }
+
+    private boolean overlapsTempoLabel(int beat, double x, FontMetrics metrics, int halfWidth) {
+        var changes = table.getTempoMap().changes();
+        if (changes.isEmpty()) return false;
+        var nearest = changes.floorEntry(beat);
+        var next = changes.ceilingEntry(beat);
+        if (nearest == null || (next != null && beatToTimeline(next.getKey()) - x < x - beatToTimeline(nearest.getKey()))) {
+            nearest = next;
+        }
+        int width = metrics.stringWidth(TempoMap.format(nearest.getValue()) + " BPM") + 10;
+        int left = Math.max(clip.x, Math.min(beatToTimeline(nearest.getKey()) - width / 2, clip.x + clip.width - width));
+        return x + halfWidth >= left && x - halfWidth <= left + width;
+    }
+
     public void paintBeats(Graphics2D g2) {
         int off = 0;
         if (paintHeights) {
@@ -4232,11 +4240,6 @@ public class YassSheet extends JPanel implements YassPlaybackRenderer, Scrollabl
         FontMetrics metrics = g2.getFontMetrics();
 
         int multiplier = 1;
-        double wwSize = wSize;
-        while (wwSize < 10) {
-            wwSize *= 4.0;
-            multiplier *= 4;
-        }
         String str;
         long ms;
         Line2D.Double line = new Line2D.Double(0, stickyTop + 20, 0, stickyTop + 28);
@@ -4245,10 +4248,11 @@ public class YassSheet extends JPanel implements YassPlaybackRenderer, Scrollabl
         g2.setColor(darkMode ? hiGrayDarkMode : HI_GRAY);
         g2.setStroke(thinStroke);
         int i = getFirstVisibleBeatIndex(leftx, off), j, strw;
-        while (true) {
-            line.x1 = line.x2 = (beatgap + i) * wSize + off;
+        double previousLabelX = Double.NEGATIVE_INFINITY;
+        for (; i < Integer.MAX_VALUE; i = nextGridBeat(i, multiplier)) {
+            multiplier = gridStep(i);
+            line.x1 = line.x2 = beatX(table, i) + off;
             if (line.x1 < leftx) {
-                i++;
                 continue;
             }
             if (line.x1 > rightx) {
@@ -4259,7 +4263,8 @@ public class YassSheet extends JPanel implements YassPlaybackRenderer, Scrollabl
                 g2.setStroke(j % 4 == 0 ? stdStroke : thinStroke);
                 g2.setColor(j % 4 == 0 ? (darkMode ? dkGrayDarkMode : DK_GRAY) : (darkMode ? hiGrayDarkMode : HI_GRAY));
                 g2.draw(line);
-                if (j % 4 == 0) {
+                if (j % 4 == 0 && line.x1 - previousLabelX >= 46 && !overlapsTempoLabel(i, line.x1, metrics, 22)) {
+                    previousLabelX = line.x1;
                     g2.setColor(darkMode ? hiGrayDarkMode : HI_GRAY);
                     str = Integer.toString(i);
                     strw = metrics.stringWidth(str);
@@ -4271,8 +4276,8 @@ public class YassSheet extends JPanel implements YassPlaybackRenderer, Scrollabl
                     g2.drawString(str, (float) (line.x1 - strw / 2), (float) getStickyTimelineTextY(1));
                 }
             }
-            i++;
         }
+        paintTempoChanges(g2, stickyTop);
 
         // Draw preview start indicator
         if (table != null) {
@@ -4318,13 +4323,9 @@ public class YassSheet extends JPanel implements YassPlaybackRenderer, Scrollabl
         double maxy = TOP_BORDER;
 
         int multiplier = 1;
-        double wwSize = wSize;
-        while (wwSize < 10) {
-            wwSize *= 4.0;
-            multiplier *= 4;
-        }
 
         float firstB = -1;
+        int firstBeat = 0, firstStep = 1;
         double leftx = getLeftX() - LEFT_BORDER;
         double rightx = clip.getX() + clip.getWidth();
         Line2D.Double line = new Line2D.Double(0, maxy, 0, miny);
@@ -4334,10 +4335,10 @@ public class YassSheet extends JPanel implements YassPlaybackRenderer, Scrollabl
         }
         int i = getFirstVisibleBeatIndex(leftx, off);
         int j;
-        while (true) {
-            line.x1 = line.x2 = (beatgap + i) * wSize + off;
+        for (; i < Integer.MAX_VALUE; i = nextGridBeat(i, multiplier)) {
+            multiplier = gridStep(i);
+            line.x1 = line.x2 = beatX(table, i) + off;
             if (line.x1 < leftx) {
-                i++;
                 continue;
             }
             if (line.x1 > rightx) {
@@ -4347,6 +4348,8 @@ public class YassSheet extends JPanel implements YassPlaybackRenderer, Scrollabl
             if (multiplier == 1 || i % multiplier == 0) {
                 if (firstB < 0 && j % 4 == 0) {
                     firstB = (float) line.x1;
+                    firstBeat = i;
+                    firstStep = multiplier;
                 }
                 g2.setStroke(j % 4 == 0 ? (showBackground || showVideo) ? thickStroke
                         : stdStroke
@@ -4354,15 +4357,23 @@ public class YassSheet extends JPanel implements YassPlaybackRenderer, Scrollabl
                 g2.setColor(j % 4 == 0 ? (darkMode ? hiGrayDarkMode : HI_GRAY) : (darkMode ? HI_GRAY_2_DARK_MODE : HI_GRAY_2));
                 g2.draw(line);
             }
-            i++;
         }
 
         if (!live) {
+            if (!table.getTempoMap().changes().isEmpty()) {
+                g2.setColor(tempoColor());
+                g2.setStroke(stdStroke);
+                for (int beat : table.getTempoMap().changes().keySet()) {
+                    int x = beatToTimeline(beat);
+                    if (x >= leftx && x <= rightx) g2.drawLine(x, TOP_BORDER, x, (int) miny);
+                }
+            }
+            multiplier = firstStep;
             if (firstB < 0) {
                 return;
             }
             line.x1 = firstB;
-            line.x2 = line.x1 + 4 * multiplier * wSize;
+            line.x2 = beatX(table, firstBeat + 4d * multiplier) + off;
             line.y1 = line.y2 = TOP_LINE - 10;
             g2.setStroke(thickStroke);
             g2.setColor(darkMode ? dkGrayDarkMode : DK_GRAY);
@@ -5000,7 +5011,7 @@ public class YassSheet extends JPanel implements YassPlaybackRenderer, Scrollabl
                     }
                     dashLine.x1 = dashLine.x2 = r.x - 1;
                     g2.draw(dashLine);
-                    if (r.width >= 2 * wSize) {
+                    if (onoff ? table.getRowAt(i).hasSecondBeat() : r.width >= 2 * wSize) {
                         dashLine.x1 = dashLine.x2 = r.x + r.width;
                         g2.draw(dashLine);
                     }
@@ -5047,7 +5058,8 @@ public class YassSheet extends JPanel implements YassPlaybackRenderer, Scrollabl
                         // additional info text only if showing few pages
                         if (isSelected && (table.getMultiSize() <= 4 || table.hasSingleSelectedRow()))
                         {
-                            if (!isPlaying && !live) {
+                            if (!isPlaying && !live && !overlapsTempoLabel(table.getRowAt(i).getBeatInt(),
+                                    r.x - 1, g2.getFontMetrics(smallFont), 22)) {
                                 g2.setFont(smallFont);
                                 g2.setColor(darkMode ? blackDarkMode : Color.BLACK);
                                 FontMetrics fm = g2.getFontMetrics();
@@ -5215,9 +5227,7 @@ public class YassSheet extends JPanel implements YassPlaybackRenderer, Scrollabl
                                 }
                             }
                         }
-                        int dragw = r.width > Math.max(wSize, 32) * 3 ? (int) Math
-                                .max(wSize, 32) : (r.width > 72 ? 24
-                                : (r.width > 48 ? 16 : 5));
+                        int dragw = dragHandleWidth(r, i);
                         if (paintLeft) {
                             g2.setColor(blueDrag);
                             clip.width = (int) r.x - clip.x + dragw;
@@ -5261,28 +5271,31 @@ public class YassSheet extends JPanel implements YassPlaybackRenderer, Scrollabl
                                 g2.fill(mouseRect);
 
                                 g2.setColor(borderCol);
+                                YassRow hovered = table.getRowAt(i);
+                                double leftWidth = localBeatWidth(hovered.getBeatInt());
+                                double rightWidth = localBeatWidth(hovered.getBeatInt() + hovered.getLengthInt() - 1);
                                 clip2.x = (int) (r.x);
-                                clip2.width = (int) (wSize / 2);
+                                clip2.width = (int) (leftWidth / 2);
                                 g2.setClip(clip2);
                                 g2.fill(mouseRect);
 
-                                clip2.x = (int) (r.x + r.width - wSize / 2);
+                                clip2.x = (int) (r.x + r.width - rightWidth / 2);
                                 clip2.width = cw;
                                 g2.setClip(clip2);
                                 g2.fill(mouseRect);
 
                                 g2.setClip(clip);
 
-                                if (wSize / 2 > 5) {
+                                if (Math.min(leftWidth, rightWidth) / 2 > 5) {
                                     g2.setColor(Color.WHITE);
                                     int hh = (int) (r.y - hSize / 2);
                                     g2.drawLine((int) (r.x + 3), hh, (int) (r.x
-                                            + wSize / 2 - 4), hh);
+                                            + leftWidth / 2 - 4), hh);
                                     g2.drawLine((int) (r.x + 5), hh - 1,
                                             (int) (r.x + 5), hh + 1);
                                     g2.drawLine((int) (r.x + 6), hh - 2,
                                             (int) (r.x + 6), hh + 2);
-                                    g2.drawLine((int) (r.x + r.width - wSize
+                                    g2.drawLine((int) (r.x + r.width - rightWidth
                                                     / 2 + 3), hh,
                                             (int) (r.x + r.width - 4), hh);
                                     g2.drawLine((int) (r.x + r.width - 6),
@@ -5293,27 +5306,13 @@ public class YassSheet extends JPanel implements YassPlaybackRenderer, Scrollabl
                                             hh + 2);
                                 }
 
-                                // int cutx = (int) (r.x - 2 + wSize / 2);
-                                // g2.drawLine(cutx, (int) (r.y - hSize), cutx,
-                                // (int) (r.y - 3));
-                                // cutx = (int) (r.x + r.width - 2 - wSize / 2);
-                                // g2.drawLine(cutx, (int) (r.y - hSize), cutx,
-                                // (int) (r.y - 3));
-                                // for (cutx = (int) (r.x + wSize); cutx < (int)
-                                // (r.x + r.width - wSize / 2); cutx += wSize) {
-                                // g2.drawLine(cutx, (int) (r.y - hSize), cutx,
-                                // (int) (r.y - 3));
-                                // }
-
-                                g2.setColor(borderCol);
                             }
                         }
 
                         if (hiliteCue == CUT) {
                             cutRect.x = r.x;
                             cutRect.y = r.y;
-                            cutRect.width = wSize
-                                    * Math.round(cutPercent * r.width / wSize);
+                            cutRect.width = beatToTimeline(cutBeat) - r.x;
                             cutRect.height = r.height;
                             g2.draw(cutRect);
                             cutRect.x = r.x + cutRect.width;
@@ -5376,13 +5375,15 @@ public class YassSheet extends JPanel implements YassPlaybackRenderer, Scrollabl
     }
 
     private Rectangle2D.Double getSelectedGroupBounds(double padding) {
-        if (table == null || rect == null || wSize >= 14) {
+        if (table == null || rect == null) {
             return null;
         }
         int[] selectedRows = table.getSelectedRows();
         if (selectedRows == null || selectedRows.length < 2) {
             return null;
         }
+        YassRow anchor = table.getRowAt(selectedRows[0]);
+        if (anchor == null || !anchor.isNote() || localBeatWidth(anchor.getBeatInt()) >= 14) return null;
         Rectangle2D.Double groupBounds = null;
         for (int row : selectedRows) {
             if (row < 0 || row >= rect.size()) {
@@ -5547,11 +5548,10 @@ public class YassSheet extends JPanel implements YassPlaybackRenderer, Scrollabl
         YassRectangle rec = rect.elementAt(next);
         int pageMin = rec.getPageMin();
 
-        double timelineGap = table.getGap() * 4 / (60 * 1000 / table.getBPM());
 
         YassRectangle r;
         YassRow row;
-        int startx = -1;
+        Integer beatOffset = null;
         for (Enumeration<Cloneable> e = snapshotRect.elements(), te = snapshot
                 .elements(); e.hasMoreElements() && te.hasMoreElements(); ) {
             r = (YassRectangle) e.nextElement();
@@ -5561,18 +5561,12 @@ public class YassSheet extends JPanel implements YassPlaybackRenderer, Scrollabl
             int beat = row.getBeatInt();
             int length = row.getLengthInt();
             int height = row.getHeightInt();
-            r.x = (timelineGap + beat) * wSize + 1;
-            if (paintHeights)
-                r.x += heightBoxWidth;
+            if (beatOffset == null) beatOffset = timelineToBeat(playerPos) - beat;
+            beat += beatOffset;
+            setNoteBounds(r, table, beat, length);
             r.y = getNoteY(height, pageMin);
-            r.width = length * wSize - 2;
             r.height = 2 * hSize - 2;
 
-            if (startx < 0) {
-                startx = (int) r.x;
-            }
-
-            r.x = r.x - startx + playerPos;
 
             g2.setPaint(tex);
             g2.fill(r);
@@ -7041,7 +7035,20 @@ public class YassSheet extends JPanel implements YassPlaybackRenderer, Scrollabl
     }
 
     private int getFirstVisibleBeatIndex(double leftx, int off) {
-        return (int) Math.floor((leftx - off) / wSize - beatgap) - 1;
+        return (int) Math.floor(table.msToBeatExact((leftx - off) * 15000d / (wSize * bpm))) - 1;
+    }
+
+    private int gridStep(int beat) {
+        double width = localBeatWidth(beat);
+        int step = 1;
+        while (width * step < 10 && step < (1 << 28)) step *= 4;
+        return step;
+    }
+
+    private int nextGridBeat(int beat, int step) {
+        long next = (long) beat + step - Math.floorMod(beat, step);
+        Integer change = table.getTempoMap().changes().higherKey(beat);
+        return (int) Math.min(next, change == null ? Integer.MAX_VALUE : change);
     }
 
     private void paintStickyWaveform(Graphics2D g2, YassPlayer mp3) {
@@ -7159,7 +7166,6 @@ public class YassSheet extends JPanel implements YassPlaybackRenderer, Scrollabl
         }
         centerDragPreviewActive = true;
         centerDragPreviewRow = rowIndex;
-        centerDragOriginalRectX = rectangle.x;
         centerDragOriginalRectY = rectangle.y;
         centerDragOriginalPositions.clear();
         if (table != null) {
@@ -7198,7 +7204,8 @@ public class YassSheet extends JPanel implements YassPlaybackRenderer, Scrollabl
             previewY = maxY;
         }
         int previewX = px - dragOffsetX;
-        int deltaX = (int) Math.round(previewX - centerDragOriginalRectX);
+        centerDragTargetBeat = timelineToBeat(previewX - 1);
+        int deltaBeat = centerDragTargetBeat - centerDragStartBeat;
         int deltaY = (int) Math.round(previewY - centerDragOriginalRectY);
         for (Map.Entry<Integer, Point> entry : centerDragOriginalPositions.entrySet()) {
             int rowIndex = entry.getKey();
@@ -7207,14 +7214,10 @@ public class YassSheet extends JPanel implements YassPlaybackRenderer, Scrollabl
             }
             YassRectangle selectedRect = rect.elementAt(rowIndex);
             Point original = entry.getValue();
-            selectedRect.x = original.x + deltaX;
+            YassRow note = table.getRowAt(rowIndex);
+            setNoteBounds(selectedRect, table, note.getBeatInt() + deltaBeat, note.getLengthInt());
             selectedRect.y = original.y + deltaY;
         }
-        rectangle.x = previewX;
-        rectangle.y = previewY;
-
-        int contentOffset = paintHeights ? heightBoxWidth : 0;
-        centerDragTargetBeat = (int) Math.round((rectangle.x - contentOffset - 1) / wSize - beatgap);
         centerDragTargetPitch = getDraggedPitchFromY(previewY, pageMin);
         hiliteHeight = centerDragTargetPitch;
     }
@@ -7233,7 +7236,8 @@ public class YassSheet extends JPanel implements YassPlaybackRenderer, Scrollabl
                 }
                 YassRectangle rectangle = rect.elementAt(rowIndex);
                 Point original = entry.getValue();
-                rectangle.x = original.x;
+                YassRow note = table.getRowAt(rowIndex);
+                setNoteBounds(rectangle, table, note.getBeatInt(), note.getLengthInt());
                 rectangle.y = original.y;
             }
         }
@@ -7267,8 +7271,12 @@ public class YassSheet extends JPanel implements YassPlaybackRenderer, Scrollabl
         }
     }
 
+    private void setNoteBounds(YassRectangle rectangle, YassTable track, int beat, int length) {
+        rectangle.x = beatX(track, beat) + 1 + (paintHeights ? heightBoxWidth : 0);
+        rectangle.width = Math.max(1, beatSpan(track, beat, length) - 2);
+    }
+
     private void updateFromRow(YassTable t, int i, YassRow prev, YassRow r, YassRectangle rr) {
-        double timelineGap = t.getGap() * 4 / (60 * 1000 / t.getBPM());
         if (r.isNote()) {
             int pageMin = getNotePageMin(t, i, r);
             boolean isInKey;
@@ -7299,13 +7307,8 @@ public class YassSheet extends JPanel implements YassPlaybackRenderer, Scrollabl
             // Only evaluate out-of-key highlighting if a key is known.
             boolean keyDefined = key != null && key != MusicalKeyEnum.UNDEFINED;
             rr.setInKey(!keyDefined || r.isFreeStyle() || r.isRap() || r.isRapGolden() || key.isInKey(height));
-            rr.x = (timelineGap + beat) * wSize + 1;
-            if (paintHeights)
-                rr.x += heightBoxWidth;
+            setNoteBounds(rr, t, beat, length);
             rr.y = getNoteY(height, pageMin);
-            rr.width = length * wSize - 2;
-            if (rr.width < 1)
-                rr.width = 1;
             rr.height = 2 * hSize - 2;
             rr.setPageMin(getVisiblePitchAnchor(pageMin));
             if (r.hasMessage())
@@ -7326,10 +7329,10 @@ public class YassSheet extends JPanel implements YassPlaybackRenderer, Scrollabl
             int beat = r.getBeatInt();
             int beat2 = r.getSecondBeatInt();
             int length = beat2 - beat;
-            rr.x = (timelineGap + beat) * wSize + 2;
+            rr.x = beatX(t, beat) + 2;
             if (paintHeights)
                 rr.x += heightBoxWidth;
-            rr.width = (length == 0) ? wSize / 4.0 : length * wSize - 2;
+            rr.width = (length == 0) ? localBeatWidth(beat) / 4.0 : Math.max(1, beatSpan(t, beat, length) - 2);
             if (pan)
                 rr.height = ((double) (2 * NORM_HEIGHT) / 2 - 1) * hSize;
             else
@@ -7342,7 +7345,7 @@ public class YassSheet extends JPanel implements YassPlaybackRenderer, Scrollabl
             rr.setPageNumber(0);
         } else if (r.isComment() && r.getHeaderCommentTag().equals("GAP:")) {
             // choose correct index i
-            rr.x = timelineGap * wSize - 10;
+            rr.x = beatX(t, 0) - 10;
             if (paintHeights)
                 rr.x += heightBoxWidth;
             rr.width = 20;
@@ -7351,9 +7354,7 @@ public class YassSheet extends JPanel implements YassPlaybackRenderer, Scrollabl
             rr.setType(YassRectangle.GAP);
         } else if (r.isComment()
                 && (r.getHeaderCommentTag().equals("START:") || r.getHeaderCommentTag().equals("TITLE:"))) {
-            double start = t.getStart() * 4 / (60 * 1000 / t.getBPM());
-            // choose correct index i
-            rr.x = start * wSize;
+            rr.x = timeX(t.getStart() * 1000d);
             if (paintHeights)
                 rr.x += heightBoxWidth;
             rr.width = 10;
@@ -7361,12 +7362,10 @@ public class YassSheet extends JPanel implements YassPlaybackRenderer, Scrollabl
             rr.y = 21;
             rr.setType(YassRectangle.START);
         } else if (r.isEnd()) {
-            double end = t.getEnd();
+            double end = t.getEnd() * 1000d;
             if (end < 0 || end > duration)
                 end = duration;
-            end = end * 4 / (60 * 1000 / t.getBPM());
-            // choose correct index i
-            rr.x = end * wSize - 5;
+            rr.x = timeX(end) - 5;
             if (paintHeights)
                 rr.x += heightBoxWidth;
             rr.width = 10;
@@ -7513,9 +7512,7 @@ public class YassSheet extends JPanel implements YassPlaybackRenderer, Scrollabl
     public void update() {
         updateHeight();
         if (table != null) {
-            gap = table.getGap();
             bpm = table.getBPM();
-            beatgap = gap * 4 / (60 * 1000 / bpm);
         }
         outgap = 0;
 
@@ -7594,9 +7591,7 @@ public class YassSheet extends JPanel implements YassPlaybackRenderer, Scrollabl
     public void updateActiveTable() {
         if (table == null)
             return;
-        gap = table.getGap();
         bpm = table.getBPM();
-        beatgap = gap * 4 / (60 * 1000 / bpm);
         int i = 0;
         int pn = 1;
         Enumeration<?> ren = rect.elements();
@@ -7653,16 +7648,14 @@ public class YassSheet extends JPanel implements YassPlaybackRenderer, Scrollabl
     }
 
     public int toTimeline(double ms) {
-        int x = (int) (4 * bpm * ms / (60 * 1000) * wSize + .5);
+        int x = (int) Math.round(timeX(ms));
         if (paintHeights)
             x += heightBoxWidth;
         return x;
     }
 
     public long fromTimeline(double x) {
-        if (paintHeights)
-            x -= heightBoxWidth;
-        return (long) (x * 60 * 1000L / (4.0 * bpm * wSize) + .5);
+        return Math.round(fromTimelineExact(x));
     }
     public long fromTimeline(int track, double x) {
         if (paintHeights)
@@ -7676,17 +7669,45 @@ public class YassSheet extends JPanel implements YassPlaybackRenderer, Scrollabl
         return x * 60 * 1000L / (4.0 * bpm * wSize);
     }
 
+    // wSize is the width of one header-tempo beat. Audio time stays linear in pixels.
+    private double beatX(YassTable track, double beat) {
+        return timeX(track.beatToMs(beat));
+    }
+
+    private double timeX(double ms) {
+        return ms * bpm * wSize / 15000d;
+    }
+
+    private double beatSpan(YassTable track, int beat, int length) {
+        return beatX(track, beat + length) - beatX(track, beat);
+    }
+
+    private int dragHandleWidth(YassRectangle rectangle, int rowIndex) {
+        YassRow row = table.getRowAt(rowIndex);
+        double width = row != null && row.isNote() ? localBeatWidth(row.getBeatInt()) : wSize;
+        double handle = Math.max(width, 32);
+        if (rectangle.width > handle * 3) return (int) handle;
+        return rectangle.width > 72 ? 24 : rectangle.width > 48 ? 16 : 5;
+    }
+
+    private double localBeatWidth(int beat) {
+        return wSize * bpm / table.getTempoMap().bpmAt(beat);
+    }
+
     public int beatToTimeline(int beat) {
-        int x = (int) ((beatgap + beat) * wSize + .5);
-        if (paintHeights)
-            x += heightBoxWidth;
-        return x;
+        return toTimeline(table.beatToMs(beat));
     }
 
     public int timelineToBeat(int x) {
-        if (paintHeights)
-            x -= heightBoxWidth;
-        return (int) (x/wSize - beatgap);
+        return (int) Math.round(table.msToBeatExact(fromTimelineExact(x)));
+    }
+
+    long editTimeAt(int x) {
+        return table.getTempoMap().changes().isEmpty() ? fromTimeline(x) : Math.round(table.beatToMs(timelineToBeat(x)));
+    }
+
+    int snapTimelineX(int x) {
+        return table.getTempoMap().changes().isEmpty() ? x : beatToTimeline(timelineToBeat(x));
     }
 
     public double getMinGapInBeats()
@@ -7842,12 +7863,12 @@ public class YassSheet extends JPanel implements YassPlaybackRenderer, Scrollabl
     }
 
     public void setBeatSize(double w) {
-        wSize = (int)w;
+        wSize = Math.max(0.001, w);
         update();
     }
 
     public void setZoom(double w) {
-        wSize = (int)w;
+        wSize = Math.max(0.001, w);
         dim.setSize(toTimeline(duration), dim.height);
         setSize(dim);
         update();
@@ -7921,7 +7942,7 @@ public class YassSheet extends JPanel implements YassPlaybackRenderer, Scrollabl
                     end = 0;
             } else if (r.isEnd()) {
                 beat = Math.max(outgap - 1, 0);
-                double b = table.getEnd();
+                double b = table.getEnd() * 1000d;
                 if (b < 0)
                     b = duration;
                 end = table.msToBeat(b);
@@ -7934,13 +7955,12 @@ public class YassSheet extends JPanel implements YassPlaybackRenderer, Scrollabl
 
         // quick hack to get actual size on screen
         int d = ((JViewport) getParent()).getExtentSize().width - 2;
-        if (d < 0) {
-            LOGGER.fine("warning: invalid sheet width");
-        }
         d -= LEFT_BORDER + RIGHT_BORDER;
         if (paintHeights)
             d -= heightBoxWidth;
-        double val = min == max ? d : d / (double) (max - min);
+        if (d <= 0) return;
+        double span = (table.beatToMs(max) - table.beatToMs(min)) * table.getBPM() / 15000d;
+        double val = span <= 0 ? d : d / span;
         if (force || val < wSize) {
             // adjust wSize
             wSize = (int)val;
@@ -8370,7 +8390,7 @@ public class YassSheet extends JPanel implements YassPlaybackRenderer, Scrollabl
         listeners.remove(listener);
     }
     public void firePosChanged() {
-        double posMs = fromTimeline(playerPos);
+        double posMs = !isPlaying && table != null && playerPos >= 0 ? editTimeAt(playerPos) : fromTimeline(playerPos);
         for (YassSheetListener listener : listeners) listener.posChanged(this, posMs);
     }
     public void fireRangeChanged(int minH, int maxH, int minB, int maxB) {

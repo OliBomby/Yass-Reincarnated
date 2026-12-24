@@ -327,7 +327,6 @@ public class TranscriptNoteRebuildService {
         List<String> rows = new ArrayList<>();
         YassProperties properties = table.getProperties();
         boolean spacingAfter = properties != null && properties.isUncommonSpacingAfter();
-        double bpm = table.getBPM();
         Integer previousNoteBeat = null;
         int previousNoteIndex = -1;
         int nextAllowedBeat = 0;
@@ -339,7 +338,7 @@ public class TranscriptNoteRebuildService {
             List<OpenAiTranscriptWord> effectiveWords = adjustLowConfidenceWordTimings(words);
 
             if (!rows.isEmpty()) {
-                int firstWordBeat = msToBeat(effectiveWords.get(0).getStartMs(), gapMs, bpm);
+                int firstWordBeat = msToBeat(effectiveWords.get(0).getStartMs(), gapMs, table);
                 // Place page break halfway between previous note end and first word of this segment,
                 // but never at or after the first word beat (note must start there)
                 int midpoint = nextAllowedBeat + Math.max(0, (firstWordBeat - nextAllowedBeat) / 2);
@@ -359,8 +358,8 @@ public class TranscriptNoteRebuildService {
                     continue;
                 }
 
-                int startBeat = Math.max(nextAllowedBeat, msToBeat(word.getStartMs(), gapMs, bpm));
-                int endBeat = msToBeatFloor(word.getEndMs(), gapMs, bpm);
+                int startBeat = Math.max(nextAllowedBeat, msToBeat(word.getStartMs(), gapMs, table));
+                int endBeat = msToBeatFloor(word.getEndMs(), gapMs, table);
                 int length = Math.max(MIN_NOTE_LENGTH, endBeat - startBeat);
                 List<NotePart> noteParts = createWordParts(table, cleanedWord, startBeat, length, spacingAfter);
 
@@ -707,12 +706,12 @@ public class TranscriptNoteRebuildService {
         return (int) (Math.round(value / 10.0d) * 10);
     }
 
-    private int msToBeat(int ms, int gapMs, double bpm) {
-        return (int) Math.max(0, Math.round(YassTable.msToBeatExact(ms, gapMs, bpm)));
+    private int msToBeat(int ms, int gapMs, YassTable table) {
+        return (int) Math.max(0, Math.round(table.getTempoMap().beat(ms - gapMs)));
     }
 
-    private int msToBeatFloor(int ms, int gapMs, double bpm) {
-        return (int) Math.max(0, Math.floor(YassTable.msToBeatExact(ms, gapMs, bpm)));
+    private int msToBeatFloor(int ms, int gapMs, YassTable table) {
+        return (int) Math.max(0, Math.floor(table.getTempoMap().beat(ms - gapMs)));
     }
 
     private void pruneEmptyNoteRows(YassTable table) {

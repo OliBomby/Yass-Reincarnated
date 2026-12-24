@@ -1723,7 +1723,7 @@ public class YassSongInfo extends JPanel implements DropTargetListener {
             try {
                 ps = Double.parseDouble(psl);
                 if (table != null)
-                    psBeat = (int) ((ps - table.getGap() / 1000) * 4 * table.getBPM() / 60);
+                    psBeat = (int) table.msToBeatExact(ps * 1000d);
             } catch (Exception ignored) {
             }
             try {

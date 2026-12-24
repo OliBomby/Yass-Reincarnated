@@ -474,6 +474,19 @@ public class SongHeader extends JPanel implements YassSheetListener {
         bpmPanel.add(createActionButton(actions.divide, "rewind24Icon", buttonSize));
         bpmPanel.add(createActionButton(actions.recalcBpm, "refresh24Icon", buttonSize));
         bpmPanel.add(createActionButton(actions.showOnlineHelpBeat, "help24Icon", buttonSize));
+        bpmPanel.add(Box.createHorizontalStrut(6));
+        JButton changes = new JButton(I18.get("tempo_button"));
+        changes.setToolTipText(I18.get("tempo_title"));
+        changes.setMargin(new Insets(3, 7, 3, 7));
+        changes.addActionListener(e -> {
+            YassSheet sheet = actions.getSheet();
+            YassTable song = sheet.getTable();
+            if (song == null) return;
+            actions.interruptPlay();
+            int cursor = sheet.getPlayerPosition() < 0 ? 0 : sheet.timelineToBeat(sheet.getPlayerPosition());
+            new TempoEditor(song, cursor).showDialog(changes, actions);
+        });
+        bpmPanel.add(changes);
         bpmPanel.add(Box.createHorizontalGlue());
         return bpmPanel;
     }
@@ -594,9 +607,11 @@ public class SongHeader extends JPanel implements YassSheetListener {
             YassTable table = sheet.getTable();
             double bpm = table.getBPM();
             try {
-                bpm = Double.parseDouble(bpmField.getText());
+                bpm = Double.parseDouble(bpmField.getText().replace(',', '.'));
+                if (!TempoMap.validBpm(bpm)) throw new NumberFormatException();
             } catch (Exception ex) {
-                bpmField.setText(String.valueOf(bpm));
+                bpmField.setText(String.valueOf(table.getBPM()));
+                return;
             }
             for (YassTable temp : actions.getOpenTables(table)) {
                 temp.setBPM(bpm);

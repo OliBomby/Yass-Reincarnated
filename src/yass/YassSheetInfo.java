@@ -40,8 +40,7 @@ public class YassSheetInfo extends JPanel {
     private final YassSheet sheet;
     private final int track;
     private int minHeight;
-    private double minBeat;
-    private double rangeBeat;
+    private double durationMs;
     private int rangeHeight;
 
     double posMs = 0;
@@ -271,22 +270,12 @@ public class YassSheetInfo extends JPanel {
     }
 
     private Rectangle getOverviewThumbRect(Rectangle overviewRect) {
-        if (overviewRect.width <= 1 || rangeBeat <= 0) {
+        if (overviewRect.width <= 1 || durationMs <= 0) {
             return new Rectangle(overviewRect.x, overviewRect.y, 1, overviewRect.height);
         }
 
-        YassTable master = sheet.getTable(0);
-        if (master == null) {
-            master = sheet.getTable(track);
-        }
-        if (master == null) {
-            return new Rectangle(overviewRect.x, overviewRect.y, 1, overviewRect.height);
-        }
-
-        double minVisBeat = master.msToBeatExact(sheet.getMinVisibleMs());
-        double maxVisBeat = master.msToBeatExact(sheet.getMaxVisibleMs());
-        double leftRatio = (minVisBeat - minBeat) / rangeBeat;
-        double rightRatio = (maxVisBeat - minBeat) / rangeBeat;
+        double leftRatio = sheet.getMinVisibleMs() / durationMs;
+        double rightRatio = sheet.getMaxVisibleMs() / durationMs;
         leftRatio = Math.max(0, Math.min(1, leftRatio));
         rightRatio = Math.max(leftRatio, Math.min(1, rightRatio));
 
@@ -303,29 +292,15 @@ public class YassSheetInfo extends JPanel {
     }
 
     private double overviewXToMs(int x, Rectangle overviewRect) {
-        YassTable master = sheet.getTable(0);
-        if (master == null) {
-            master = sheet.getTable(track);
-        }
-        if (master == null || rangeBeat <= 0) {
-            return 0;
-        }
+        if (durationMs <= 0) return 0;
         int clampedX = Math.max(overviewRect.x, Math.min(overviewRect.x + overviewRect.width, x));
         double ratio = (clampedX - overviewRect.x) / (double) Math.max(1, overviewRect.width);
-        double beat = minBeat + ratio * rangeBeat;
-        return 1000d * 60d * beat / (4d * master.getBPM()) + master.getGap();
+        return ratio * durationMs;
     }
 
     private int overviewMsToX(double ms, Rectangle overviewRect) {
-        YassTable master = sheet.getTable(0);
-        if (master == null) {
-            master = sheet.getTable(track);
-        }
-        if (master == null || rangeBeat <= 0) {
-            return overviewRect.x;
-        }
-        double beat = master.msToBeatExact(ms);
-        double ratio = (beat - minBeat) / rangeBeat;
+        if (durationMs <= 0) return overviewRect.x;
+        double ratio = ms / durationMs;
         ratio = Math.max(0, Math.min(1, ratio));
         return overviewRect.x + (int) Math.round(ratio * overviewRect.width);
     }
@@ -578,7 +553,7 @@ public class YassSheetInfo extends JPanel {
         }
         int w = getWidth() - 1;
         int clampedX = Math.max(sideBar, Math.min(w - sideBar, x));
-        int activeBeat = (int) (minBeat + (rangeBeat * (clampedX - sideBar) / ((double) w - 2 * sideBar)));
+        int activeBeat = (int) Math.round(table.msToBeatExact(durationMs * (clampedX - sideBar) / ((double) w - 2 * sideBar)));
         int row = table.getIndexOfNoteBeforeBeat(activeBeat);
         if (row < 0) {
             row = table.getPage(1);
@@ -632,7 +607,7 @@ public class YassSheetInfo extends JPanel {
         int w = getWidth()-1;
         if (x > w-sideBar) x = w-sideBar;
         if (x < sideBar) x = sideBar;
-        int activeBeat = (int) (minBeat + (rangeBeat * (x-sideBar) / ((double) w - 2*sideBar)));
+        int activeBeat = (int) Math.round(table.msToBeatExact(durationMs * (x-sideBar) / ((double) w - 2*sideBar)));
         double clickedMs = table.beatToMs(activeBeat);
 
         // select note at ms in active track
@@ -666,24 +641,7 @@ public class YassSheetInfo extends JPanel {
     private void setHeightRange(int minH, int maxH, int minB, int maxB) {
         minHeight = minH;
         rangeHeight = maxH - minHeight;
-        YassTable master = sheet.getTable(0);
-        if (master == null) {
-            master = sheet.getTable(track);
-        }
-        if (master != null) {
-            double songStartBeat = master.msToBeatExact(0);
-            double songEndBeat = master.msToBeatExact(Math.max(1, sheet.getDuration()));
-            if (songEndBeat > songStartBeat) {
-                minBeat = songStartBeat;
-                rangeBeat = songEndBeat - songStartBeat;
-            } else {
-                minBeat = minB;
-                rangeBeat = Math.max(1, maxB - minB);
-            }
-        } else {
-            minBeat = minB;
-            rangeBeat = Math.max(1, maxB - minB);
-        }
+        durationMs = Math.max(1, sheet.getDuration());
         repaint(0);
     }
 
@@ -698,13 +656,12 @@ public class YassSheetInfo extends JPanel {
     }
 
     public void paintInfoArea(Graphics2D g2) {
-        YassTable masterTable = sheet.getTable(0);
         YassTable table = sheet.getTable(track);
         if (table == null) return;
         int activeTrack = table.getActions().getActiveTrack();
         boolean isActive = track == activeTrack;
 
-        double bpm = table.getBPM();
+        double bpm = table.getTempoMap().bpmAt(table.msToBeatExact(posMs));
         double gap = table.getGap();
 
         Color[] colorSet = sheet.getColors();
@@ -744,7 +701,7 @@ public class YassSheetInfo extends JPanel {
         g2.drawRect(x, y, w, h);
         g2.drawRect(x, y + h - hBar, w, hBar);
 
-        if (rangeBeat <= 0)
+        if (durationMs <= 0)
             return;
 
         // samePages[i]==true -> page i same as active page i
@@ -790,11 +747,9 @@ public class YassSheetInfo extends JPanel {
         }
 
         // selection
-        double minVisBeat = masterTable.msToBeatExact(sheet.getMinVisibleMs());
-        double maxVisBeat = masterTable.msToBeatExact(sheet.getMaxVisibleMs());
         if (isActive) {
-            double rxx1 = (minVisBeat-minBeat)/rangeBeat * w;
-            double rxx2 = (maxVisBeat-minBeat)/rangeBeat * w;
+            double rxx1 = sheet.getMinVisibleMs()/durationMs * w;
+            double rxx2 = sheet.getMaxVisibleMs()/durationMs * w;
             g2.setColor(sheet.darkMode ? sheet.blueDragDarkMode : sheet.blueDrag);
             g2.fill(new Rectangle2D.Double(x + rxx1, y, rxx2 - rxx1, h - hBar));
             g2.setColor(sheet.darkMode ? sheet.blackDarkMode : Color.BLACK);
@@ -814,8 +769,8 @@ public class YassSheetInfo extends JPanel {
         boolean same = false;
         for (YassRow r: table.getModelData()) {
             if (r.isNote()) {
-                rx = (r.getBeatInt() - minBeat)/rangeBeat * w;
-                rx2 =(r.getBeatInt() + r.getLengthInt() - minBeat)/rangeBeat * w;
+                rx = table.beatToMs(r.getBeatInt())/durationMs * w;
+                rx2 = table.beatToMs(r.getBeatInt() + r.getLengthInt())/durationMs * w;
                 ry = (int) ((h - hBar - 4) * (r.getHeightInt() - minHeight) / (double) rangeHeight + 3);
                 rw = rx2 - rx;
                 if (firstNoteOnPage) {
@@ -848,8 +803,8 @@ public class YassSheetInfo extends JPanel {
                 }
                 g3.draw(new Line2D.Double(x + rx, y + h - hBar - ry, x + rx + rw, y + h - hBar - ry));
                 if (rPrev != null && rPrev.isNote()) {
-                    int gapNotes = r.getBeatInt() - (rPrev.getBeatInt() + rPrev.getLengthInt());
-                    double gapNotesMs = gapNotes * 60 / (4 * bpm) * 1000;
+                    double gapNotesMs = table.beatToMs(r.getBeatInt())
+                            - table.beatToMs(rPrev.getBeatInt() + rPrev.getLengthInt());
                     if (gapNotesMs < 300) {
                         g3.setColor(sheet.darkMode ? sheet.hiGrayDarkMode : sheet.HI_GRAY);
                         g3.setStroke(minLineStroke);
@@ -864,8 +819,8 @@ public class YassSheetInfo extends JPanel {
             }
             else if (r.isPageBreak()) {
                 g3.setColor(sheet.darkMode ? sheet.dkGrayDarkMode : sheet.DK_GRAY);
-                rx = (r.getBeatInt() - minBeat)/rangeBeat * w;
-                rx2 = (r.getSecondBeatInt() - minBeat)/rangeBeat * w;
+                rx = table.beatToMs(r.getBeatInt())/durationMs * w;
+                rx2 = table.beatToMs(r.getSecondBeatInt())/durationMs * w;
                 rw = Math.max(1,rx2-rx);
                 g3.fill(new Rectangle2D.Double(x + rx, y, rw, h));
                 rPrev = null;
@@ -895,7 +850,7 @@ public class YassSheetInfo extends JPanel {
         g2.setStroke(sheet.stdStroke);
 
         // cursor
-        double prx = (table.msToBeatExact(posMs)-minBeat)/rangeBeat * w;
+        double prx = posMs/durationMs * w;
         g2.setColor(sheet.playerColor);
         g2.fill(new Rectangle2D.Double(x + prx, y - 3, 2, h + 5));
 
@@ -1041,9 +996,7 @@ public class YassSheetInfo extends JPanel {
         String s2 = year;
         if (s2.length() > 0 && g.length() > 0) s2 += " \u00B7 ";
         s2 += g;
-        String bpmString;
-        if (bpm == (long) bpm) bpmString = String.format("%d", (int) bpm);
-        else bpmString = String.format("%s", bpm);
+        String bpmString = TempoMap.format(bpm);
 
         String gapString = String.format("%.3f", (int) (gap+0.5)/1000.0); // show rounded (resolution < 1ms makes no sense)
 

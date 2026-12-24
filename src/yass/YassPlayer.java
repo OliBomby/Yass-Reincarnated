@@ -571,8 +571,7 @@ public class YassPlayer {
         long tempDuration = Math.max((long) table.getStart() * 1000, (long) table.getEnd() * 1000);
         if (table.getRowCount() > 2 && table.getBPM() > 0) {
             YassRow lastRow = table.getRowAt(table.getRowCount() - 2);
-            double beatToSec = 60d / table.getBPM();
-            double lastBeatMs = table.getGap() + (1000 * beatToSec * (lastRow.getBeatInt() + lastRow.getLengthInt()) / 4);
+            double lastBeatMs = table.beatToMs(lastRow.getBeatInt() + lastRow.getLengthInt());
             tempDuration = Math.max(tempDuration, (long) lastBeatMs);
         }
         duration = tempDuration * 1000;

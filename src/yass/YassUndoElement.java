@@ -29,6 +29,7 @@ import java.util.Vector;
  */
 public class YassUndoElement {
     public final Vector<YassRow> data;
+    final TempoMap tempoMap;
     // Page-break edits refresh selection after navigation and row insertion/removal.
     public int[] selectedRows;
     public final Point sheetViewPosition;
@@ -41,8 +42,9 @@ public class YassUndoElement {
     public final String duetTrackName;
     public final String[] duetSingerNames;
 
-    public YassUndoElement(Vector<YassRow> d, int[] r, Point p, double w, boolean absolutePitchViewEnabled, int absolutePitchWindowStart, int absolutePitchWindowSpan, double b, double g, double s, double e, double vg, boolean rel, boolean saved, int duetTrack, String duetTrackName, int duetTrackCount, String[] duetSingerNames) {
+    public YassUndoElement(Vector<YassRow> d, int[] r, Point p, double w, boolean absolutePitchViewEnabled, int absolutePitchWindowStart, int absolutePitchWindowSpan, double b, double g, double s, double e, double vg, boolean rel, boolean saved, int duetTrack, String duetTrackName, int duetTrackCount, String[] duetSingerNames, TempoMap tempoMap) {
         data = d;
+        this.tempoMap = tempoMap;
         selectedRows = r;
         sheetViewPosition = new Point(p.x, p.y);
         sheetBeatSize = w;

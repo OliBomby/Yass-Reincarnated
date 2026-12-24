@@ -480,6 +480,6 @@ public class LyricsAlignmentService {
     }
 
     private double msToBeat(YassTable table, int millis) {
-        return ((millis - table.getGap()) / 1000d) * 4d * table.getBPM() / 60d;
+        return table.msToBeatExact(millis);
     }
 }

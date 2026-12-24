@@ -170,12 +170,18 @@ public class YassAutoCorrect {
      * @return The commonPageBreak value
      */
     public static int getCommonPageBreak(int inout[], double bpm, double inoutms[]) {
+        return getCommonPageBreak(inout, new TempoMap(bpm, java.util.Map.of()), inoutms);
+    }
+
+    public static int getCommonPageBreak(int[] inout, TempoMap tempo, double[] inoutms) {
         int pause = inout[1] - inout[0];
         if (pause < 0) {
             return -1;
         }
 
-        double psec = pause * 60 / (4 * bpm);
+        double start = tempo.millis(inout[0]);
+        double end = tempo.millis(inout[1]);
+        double psec = (end - start) / 1000d;
 
         // FIXED_PAGE_BREAK is assured to be <= 10
         int f = 0;
@@ -190,8 +196,7 @@ public class YassAutoCorrect {
             if (FIXED_PAGE_BREAK > 0) {
                 inout[0] = inout[1] = f;
             } else {
-                int gap = (int) (2 * 4 * bpm / 60);
-                inout[0] = inout[0] + gap;
+                inout[0] = (int) Math.floor(tempo.beat(start + 2000));
                 inout[1] = inout[0];
                 if (inoutms != null) {
                     inoutms[0] = 2;
@@ -203,8 +208,7 @@ public class YassAutoCorrect {
             if (FIXED_PAGE_BREAK > 0) {
                 inout[0] = inout[1] = f;
             } else {
-                int gap = (int) (4 * bpm / 60);
-                inout[0] = inout[0] + gap;
+                inout[0] = (int) Math.floor(tempo.beat(start + 1000));
                 inout[1] = inout[0];
                 if (inoutms != null) {
                     inoutms[0] = 1;
@@ -216,7 +220,7 @@ public class YassAutoCorrect {
         if (pause == 0 || pause == 1) {
             inout[1] = inout[0];
             if (inoutms != null) {
-                inoutms[1] = pause * 60 / (4 * bpm);
+                inoutms[1] = psec;
                 inoutms[0] = 0;
             }
             return 0;
@@ -228,7 +232,7 @@ public class YassAutoCorrect {
                 inout[1] = inout[0];
 
                 if (inoutms != null) {
-                    inoutms[1] = 2 * 60 / (4 * bpm);
+                    inoutms[1] = (end - tempo.millis(inout[0])) / 1000d;
                     inoutms[0] = psec - inoutms[1];
                 }
             }
@@ -241,10 +245,8 @@ public class YassAutoCorrect {
                 inout[1] = inout[0];
 
                 if (inoutms != null) {
-                    double psec1 = (pause - 3) * 60 / (4 * bpm);
-                    double psec2 = 3 * 60 / (4 * bpm);
-                    inoutms[0] = psec1;
-                    inoutms[1] = psec2;
+                    inoutms[0] = (tempo.millis(inout[0]) - start) / 1000d;
+                    inoutms[1] = psec - inoutms[0];
                 }
             }
             return 12;
@@ -256,10 +258,8 @@ public class YassAutoCorrect {
                 inout[1] = inout[0];
 
                 if (inoutms != null) {
-                    double psec1 = 4 * 60 / (4 * bpm);
-                    double psec2 = (pause - 4) * 60 / (4 * bpm);
-                    inoutms[0] = psec1;
-                    inoutms[1] = psec2;
+                    inoutms[0] = (tempo.millis(inout[0]) - start) / 1000d;
+                    inoutms[1] = psec - inoutms[0];
                 }
             }
             return 16;
@@ -272,10 +272,8 @@ public class YassAutoCorrect {
             inout[1] = inout[0];
 
             if (inoutms != null) {
-                double psec1 = 10 * 60 / (4 * bpm);
-                double psec2 = (pause - 10) * 60 / (4 * bpm);
-                inoutms[0] = psec1;
-                inoutms[1] = psec2;
+                inoutms[0] = (tempo.millis(inout[0]) - start) / 1000d;
+                inoutms[1] = psec - inoutms[0];
             }
         }
         return 18;
@@ -909,10 +907,8 @@ public class YassAutoCorrect {
                         firstnote = currentRow;
                         int beat = currentRow.getBeatInt();
                         double gap = table.getGap();
-                        double bpm = table.getBPM();
                         if ((beat != 0 && table.getDuetTrack() < 2) || (beat < 0 && table.getDuetTrack() > 1)) {
-                            double ms = beat * (60 * 1000) / (4 * bpm);
-                            double newgap = gap + ms;
+                            double newgap = table.beatToMs(beat);
                             newgap = ((int) (newgap * 100)) / 100.0;
                             currentRow.addMessage(YassRow.NONZERO_FIRST_BEAT, MessageFormat.format(I18.get("correct_nonzero_first_beat"), beat + "", gap + "", newgap + ""));
                             table.addMessage(YassRow.NONZERO_FIRST_BEAT);
@@ -1098,11 +1094,11 @@ public class YassAutoCorrect {
                                 currentRow.addMessage(YassRow.PAGE_OVERLAP);
                                 table.addMessage(YassRow.PAGE_OVERLAP);
                             }
-                            boolean early = getPause(comm[0], beat, table.getBPM()) < .05;
-                            boolean late = getPause(beat2, comm[1], table.getBPM()) < .05;
+                            boolean early = Math.abs(table.beatToMs(comm[0]) - table.beatToMs(beat)) < 50;
+                            boolean late = Math.abs(table.beatToMs(beat2) - table.beatToMs(comm[1])) < 50;
 
                             double ms[] = new double[2];
-                            int ptype = getCommonPageBreak(comm, table.getBPM(), ms);
+                            int ptype = getCommonPageBreak(comm, table.getTempoMap(), ms);
                             boolean canchange = (ptype >= 0)
                                     && (beat != comm[0] || beat2 != comm[1]);
 
@@ -1537,7 +1533,7 @@ public class YassAutoCorrect {
                     comm[0] = r.getBeatInt()
                             + r.getLengthInt() - 1;
                     comm[1] = table.getRowAt(i + 2).getBeatInt();
-                    int pause = getCommonPageBreak(comm, table.getBPM(), null);
+                    int pause = getCommonPageBreak(comm, table.getTempoMap(), null);
                     if (pause >= 0) {
                         // reduce note length, then auto-correct page break
                         r.setLength((r.getLengthInt() - 1));

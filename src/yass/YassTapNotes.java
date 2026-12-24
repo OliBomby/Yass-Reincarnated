@@ -44,7 +44,6 @@ public class YassTapNotes {
         YassTableModel tm = (YassTableModel) table.getModel();
 
         double gap = table.getGap();
-        double bpm = table.getBPM();
 
         // get first note that follows selection
         int t = startRow >= 0 ? startRow : table.getSelectionModel().getMinSelectionIndex();
@@ -76,8 +75,8 @@ public class YassTapNotes {
                 long tapBeat2 = taps.elementAt(k++).longValue();
                 double ms = toBeatRelativeMillis(tapBeat, gap, timebase);
                 double ms2 = toBeatRelativeMillis(tapBeat2, gap, timebase);
-                int beat = (int) Math.round((4 * bpm * ms / (60 * 1000)));
-                int beat2 = (int) Math.round((4 * bpm * ms2 / (60 * 1000)));
+                int beat = (int) Math.round(table.getTempoMap().beat(ms));
+                int beat2 = (int) Math.round(table.getTempoMap().beat(ms2));
 
                 int length = beat2 - beat;
 

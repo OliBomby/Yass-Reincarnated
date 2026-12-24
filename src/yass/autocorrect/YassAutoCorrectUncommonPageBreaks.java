@@ -42,7 +42,7 @@ public class YassAutoCorrectUncommonPageBreaks extends YassAutoCorrector {
         comm[0] = previousRow.getBeatInt() + previousRow.getLengthInt();
         comm[1] = nextRow.getBeatInt();
         boolean changed;
-        int pause = YassAutoCorrect.getCommonPageBreak(comm, table.getBPM(), null);
+        int pause = YassAutoCorrect.getCommonPageBreak(comm, table.getTempoMap(), null);
         if (pause >= 0) {
             currentRow.setBeat(comm[0]);
             currentRow.setSecondBeat(comm[1]);

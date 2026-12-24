@@ -4595,13 +4595,11 @@ public class YassSongList extends JTable {
         YassTable t = new YassTable();
         t.removeAllRows();
         t.loadFile(txt);
-        double gap = t.getGap();
-        double bpm = t.getBPM();
 
         int row = t.getPage(line);
         YassRow r = t.getRowAt(row);
         int beat = r.getBeatInt();
-        double in = 60 * beat / (4.0 * bpm) + gap / 1000.0;
+        double in = t.beatToMs(beat) / 1000d;
         if (in < 0) {
             in = 0;
         }
@@ -4940,8 +4938,6 @@ public class YassSongList extends JTable {
         YassTable t = new YassTable();
         t.removeAllRows();
         t.loadFile(txt);
-        double gap = t.getGap();
-        double bpm = t.getBPM();
 
         double previewStart = t.getPreviewStart();
 
@@ -4954,7 +4950,7 @@ public class YassSongList extends JTable {
             } else {
                 YassRow r = t.getFirstNote();
                 int beat = r.getBeatInt();
-                in = (long) ((60 * beat / (4.0 * bpm) + gap / 1000.0) * 1000000L);
+                in = Math.round(t.beatToMs(beat) * 1000d);
                 in -= 1000;
                 if (in < 0) {
                     in = 0;
@@ -4964,7 +4960,7 @@ public class YassSongList extends JTable {
             int row = t.getPage(firstLine);
             YassRow r = t.getRowAt(row);
             int beat = r.getBeatInt();
-            in = (long) ((60 * beat / (4.0 * bpm) + gap / 1000.0) * 1000000L);
+            in = Math.round(t.beatToMs(beat) * 1000d);
             if (in < 0) {
                 in = 0;
             }
@@ -4975,7 +4971,7 @@ public class YassSongList extends JTable {
             }
             r2 = t.getRowAt(row2 - 1);
             int beat2 = r2.getBeatInt() + r2.getLengthInt() + 1;
-            out = (long) ((60 * beat2 / (4.0 * bpm) + gap / 1000.0) * 1000000L);
+            out = Math.round(t.beatToMs(beat2) * 1000d);
             out += 1000;
         }
 
