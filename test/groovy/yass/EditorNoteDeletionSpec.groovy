@@ -9,10 +9,12 @@ import java.awt.event.KeyEvent
 
 class EditorNoteDeletionSpec extends Specification {
     private DeletionActions actions
+    private final YassProperties props = Stub(YassProperties) {
+        isUncommonSpacingAfter() >> true
+    }
 
     def setup() {
         I18.setDefaultLanguage()
-        def props = Stub(YassProperties)
         actions = new DeletionActions(new YassSheet(),
                 Stub(YassPlayer, constructorArgs: [null, props]), new YassLyrics(props))
     }
@@ -112,7 +114,7 @@ class EditorNoteDeletionSpec extends Specification {
     def 'Delete in the lyrics area erases notes only outside text editing'() {
         given:
         YassTable table = song()
-        def lyrics = new YassLyrics(Stub(YassProperties))
+        def lyrics = new YassLyrics(props)
         def remainingBeats = []
 
         when:
@@ -129,6 +131,9 @@ class EditorNoteDeletionSpec extends Specification {
             def event = new KeyEvent(area, KeyEvent.KEY_PRESSED, 0, 0,
                     KeyEvent.VK_DELETE, KeyEvent.CHAR_UNDEFINED)
             area.keyListeners.each { it.keyPressed(event) }
+            if (editing) {
+                assert area.text.startsWith('hl')
+            }
             remainingBeats.addAll(notes(table)*.beatInt)
             lyrics.finishEditing()
             lyrics.setTable(null)
@@ -155,7 +160,12 @@ class EditorNoteDeletionSpec extends Specification {
         model.addRow(new YassRow('-', '12', '', '', ''))
         model.addRow(new YassRow(':', '16', '4', '10', 'end' + YassRow.SPACE))
         model.addRow(new YassRow('E', '', '', '', ''))
-        def table = new YassTable(model, Stub(YassProperties))
+        def table = new YassTable(model, props) {
+            @Override
+            protected boolean confirmSpacingCorrection() {
+                throw new AssertionError("Deleting a note should not prompt for spacing conversion")
+            }
+        }
         table.setModel(model)
         def listener = YassTable.getDeclaredMethod('addTableModelListener')
         listener.accessible = true
