@@ -1006,7 +1006,7 @@ public class YassSheet extends JPanel implements YassPlaybackRenderer, Scrollabl
             boolean end = rr.isType(YassRectangle.END);
             int marker = px - dragOffsetX + (end ? 5 : 0);
             long time = editTimeAt(marker);
-            if (table.getTempoMap().changes().isEmpty()) time = Math.round(time / 10d) * 10;
+            if (!usesTempoGrid()) time = Math.round(time / 10d) * 10;
             firePropertyChange(end ? "end" : "start", null, (int) time);
             if (end) table.clearSelection();
             return;
@@ -2660,10 +2660,18 @@ public class YassSheet extends JPanel implements YassPlaybackRenderer, Scrollabl
     }
 
     public void setActiveTable(YassTable t) {
+        boolean sameDuet = t != null && t.sharesDuetWith(table);
         table = t;
         if (table != null) {
             int k = tables.indexOf(table);
             rect = rects.elementAt(k);
+            if (sameDuet && rect.size() == table.getRowCount()) {
+                // Both tracks already share the same audio axis. Only change the editing grid.
+                update();
+                firePosChanged();
+                repaint();
+                return;
+            }
         }
         init();
     }
@@ -7332,7 +7340,7 @@ public class YassSheet extends JPanel implements YassPlaybackRenderer, Scrollabl
             rr.x = beatX(t, beat) + 2;
             if (paintHeights)
                 rr.x += heightBoxWidth;
-            rr.width = (length == 0) ? localBeatWidth(beat) / 4.0 : Math.max(1, beatSpan(t, beat, length) - 2);
+            rr.width = (length == 0) ? beatSpan(t, beat, 1) / 4.0 : Math.max(1, beatSpan(t, beat, length) - 2);
             if (pan)
                 rr.height = ((double) (2 * NORM_HEIGHT) / 2 - 1) * hSize;
             else
@@ -7391,8 +7399,7 @@ public class YassSheet extends JPanel implements YassPlaybackRenderer, Scrollabl
     }
 
     /**
-     * Calculates min/max bounds for all tables (heights and beats).
-     * Table gaps are added to beats (rounded to next beat).
+     * Heights cover all visible singers. Beat numbers belong to the active grid.
      * @return
      */
     public int[] getHeightRange() {
@@ -7406,8 +7413,10 @@ public class YassSheet extends JPanel implements YassPlaybackRenderer, Scrollabl
                     int height = r.getHeightInt();
                     minH = Math.min(minH, height);
                     maxH = Math.max(maxH, height);
-                    minB = Math.min(minB, r.getBeatInt());
-                    maxB = Math.max(maxB, r.getBeatInt() + r.getLengthInt());
+                    if (table == null || t == table) {
+                        minB = Math.min(minB, r.getBeatInt());
+                        maxB = Math.max(maxB, r.getBeatInt() + r.getLengthInt());
+                    }
                 }
             }
         }
@@ -7540,9 +7549,9 @@ public class YassSheet extends JPanel implements YassPlaybackRenderer, Scrollabl
                 YassRow row = vRows.elementAt(i);
                 YassRectangle rect = vRects.elementAt(i);
 
-                if (row.isNote())
+                if (table == this.table && row.isNote())
                     outgap = Math.max(outgap, row.getBeatInt() + row.getLengthInt());
-                else if (row.isPageBreak())
+                else if (table == this.table && row.isPageBreak())
                     outgap = Math.max(outgap, row.getSecondBeatInt());
                 updateFromRow(table, i, prev, row, rect);
                 if (rect.isPageBreak()) {
@@ -7555,8 +7564,10 @@ public class YassSheet extends JPanel implements YassPlaybackRenderer, Scrollabl
                     int height = row.getHeightInt();
                     minH = Math.min(minH, height);
                     maxH = Math.max(maxH, height);
-                    minB = Math.min(minB, row.getBeatInt());
-                    maxB = Math.max(maxB, row.getBeatInt() + row.getLengthInt());
+                    if (table == this.table) {
+                        minB = Math.min(minB, row.getBeatInt());
+                        maxB = Math.max(maxB, row.getBeatInt() + row.getLengthInt());
+                    }
                 }
                 prev = row;
             }
@@ -7592,6 +7603,7 @@ public class YassSheet extends JPanel implements YassPlaybackRenderer, Scrollabl
         if (table == null)
             return;
         bpm = table.getBPM();
+        outgap = 0;
         int i = 0;
         int pn = 1;
         Enumeration<?> ren = rect.elements();
@@ -7702,12 +7714,21 @@ public class YassSheet extends JPanel implements YassPlaybackRenderer, Scrollabl
         return (int) Math.round(table.msToBeatExact(fromTimelineExact(x)));
     }
 
+    private boolean usesTempoGrid() {
+        if (!table.getTempoMap().changes().isEmpty()) return true;
+        if (table.getDuetTrack() < 1) return false;
+        for (YassTable track : tables) {
+            if (table.sharesDuetWith(track) && !track.getTempoMap().changes().isEmpty()) return true;
+        }
+        return false;
+    }
+
     long editTimeAt(int x) {
-        return table.getTempoMap().changes().isEmpty() ? fromTimeline(x) : Math.round(table.beatToMs(timelineToBeat(x)));
+        return usesTempoGrid() ? Math.round(table.beatToMs(timelineToBeat(x))) : fromTimeline(x);
     }
 
     int snapTimelineX(int x) {
-        return table.getTempoMap().changes().isEmpty() ? x : beatToTimeline(timelineToBeat(x));
+        return usesTempoGrid() ? beatToTimeline(timelineToBeat(x)) : x;
     }
 
     public double getMinGapInBeats()
@@ -8390,7 +8411,8 @@ public class YassSheet extends JPanel implements YassPlaybackRenderer, Scrollabl
         listeners.remove(listener);
     }
     public void firePosChanged() {
-        double posMs = !isPlaying && table != null && playerPos >= 0 ? editTimeAt(playerPos) : fromTimeline(playerPos);
+        double posMs = !isPlaying && table != null && table.getDuetTrack() < 1 && playerPos >= 0
+                ? editTimeAt(playerPos) : fromTimeline(playerPos);
         for (YassSheetListener listener : listeners) listener.posChanged(this, posMs);
     }
     public void fireRangeChanged(int minH, int maxH, int minB, int maxB) {

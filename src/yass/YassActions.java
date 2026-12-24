@@ -2972,10 +2972,8 @@ public class YassActions implements DropTargetListener {
                     return;
                 }
             }
-            Vector<YassTable> v = new Vector<>();
-            v.add(table);
             logSaveActionState("saveTrack:actionPerformed:beforeSave");
-            save(v);
+            save(currentSongTracks());
         }
     };
     private final Action mergeTracks = new AbstractAction(I18.get("edit_tracks_merge")) {
@@ -4218,11 +4216,6 @@ public class YassActions implements DropTargetListener {
     };
 
     private void refreshAfterHistoryChange() {
-        if (table.getDuetTrack() > 0) {
-            for (YassTable track : getOpenTables(table)) {
-                track.setBpmChanges(table.getTempoMap().changes());
-            }
-        }
         checkData(table, false, true);
         updateGapBpm(false);
     }
@@ -6769,10 +6762,9 @@ public class YassActions implements DropTargetListener {
             return;
         }
 
-        int rowIndex = sheet.firstVisibleNote(i);
-        int page = openTables.elementAt(i).getPageNumber(rowIndex);
-
         YassTable t = openTables.elementAt(i);
+        boolean sameDuet = t.sharesDuetWith(table);
+        int page = sameDuet ? -1 : t.getPageNumber(sheet.firstVisibleNote(i));
         setActiveTable(t);
         updateActions();
 
@@ -6781,18 +6773,18 @@ public class YassActions implements DropTargetListener {
         updateTitle();
         lyrics.setTable(table);
         isUpdating = true;
-        updateLyrics(); // bug: startAutoSpellCheck triggers table update
+        updateLyrics(!sameDuet); // bug: startAutoSpellCheck triggers table update
         // updateMP3Info(table);
         // updateRaw();
         // updateCover();
         // updateBackground();
         // updateVideo();
         isUpdating = false;
-        SwingUtilities.invokeLater(() -> {
-            if (page >= 0) {
-                table.gotoPageNumber(page);
-            }
-        });
+        if (page >= 0) {
+            SwingUtilities.invokeLater(() -> {
+                if (table == t) t.gotoPageNumber(page);
+            });
+        }
     }
 
     public ImageIcon getIcon(String s) {
@@ -9198,7 +9190,7 @@ public class YassActions implements DropTargetListener {
      * @return true if should cancel (if not saved or user responded with 'cancel')
      */
     boolean cancelTrack() {
-        if (table.isSaved()) {
+        if (currentSongTracks().stream().noneMatch(YassTable::needsManualSave)) {
             return false;
         }
         return JOptionPane.OK_OPTION != JOptionPane.showConfirmDialog(tab,
@@ -9321,7 +9313,7 @@ public class YassActions implements DropTargetListener {
         boolean isOpened = openTables.size() > 0;
         boolean isMoreThanOne = openTables.size() > 1;
         boolean isDuetTrack = table != null && table.getDuetTrack() > 0;
-        boolean canSaveTrack = table != null && table.needsManualSave();
+        boolean canSaveTrack = table != null && currentSongTracks().stream().anyMatch(YassTable::needsManualSave);
         boolean canSaveAnyTrack = openTables.stream().anyMatch(YassTable::needsManualSave);
         boolean canUndo = table != null && table.canUndo();
         boolean canRedo = table != null && table.canRedo();
@@ -11934,7 +11926,7 @@ public class YassActions implements DropTargetListener {
             String resolvedPlaybackPath = StringUtils.defaultIfBlank(waveformPath, playbackPath);
             if (StringUtils.isBlank(resolvedPlaybackPath) || file == null || !file.exists()) {
                 file = new File(table.getDirFilename());
-                mp3.emptyMp3(table);
+                mp3.emptyMp3(currentSongTracks());
             } else {
                 try {
                     // Apply the song's stored pitch-shift correction to the playback temp WAV (slice 4a).
@@ -11943,12 +11935,12 @@ public class YassActions implements DropTargetListener {
                 } catch (Exception ex) {
                     LOGGER.log(Level.WARNING, "Could not open audio for editor: " + resolvedPlaybackPath, ex);
                     file = new File(table.getDirFilename());
-                    mp3.emptyMp3(table);
+                    mp3.emptyMp3(currentSongTracks());
                 }
             }
         } else {
             file = new File(table.getDirFilename());
-            mp3.emptyMp3(table);
+            mp3.emptyMp3(currentSongTracks());
         }
         setActiveTable(firstTable());
         updateTrackComponent();
@@ -12301,6 +12293,10 @@ public class YassActions implements DropTargetListener {
     }
 
     private void updateLyrics() {
+        updateLyrics(true);
+    }
+
+    private void updateLyrics(boolean zoomToSelection) {
         if (table == null) {
             return;
         }
@@ -12314,7 +12310,7 @@ public class YassActions implements DropTargetListener {
         } else {
             lyrics.setLanguage(Locale.ENGLISH.getLanguage());
         }
-        updateGapBpm();
+        updateGapBpm(zoomToSelection);
     }
 
     private String mapLanguage(String lang) {
@@ -12577,6 +12573,7 @@ public class YassActions implements DropTargetListener {
         YassTable duetTable = new YassTable();
         duetTable.init(prop);
         duetTable.loadTable(sourceTable, false);
+        duetTable.setBpmChanges(Map.of());
 
         Vector<YassRow> sourceData = new Vector<>();
         for (YassRow row : sourceTable.getModelData()) {
@@ -12598,9 +12595,9 @@ public class YassActions implements DropTargetListener {
             targetData.add(new YassRow("#", "P2:", singer2, "", ""));
         }
 
-        targetData.add(new YassRow("P1", "", "", "", ""));
+        targetData.add(YassRow.player(1, false, sourceTable.getTempoMap()));
         appendSoloBodyAsDuetTrack(targetData, sourceData, bodyStart);
-        targetData.add(new YassRow("P2", "", "", "", ""));
+        targetData.add(YassRow.player(2, false, sourceTable.getTempoMap()));
         appendSoloBodyAsDuetTrack(targetData, sourceData, bodyStart);
         targetData.add(new YassRow("E", "", "", "", ""));
 
@@ -12776,11 +12773,16 @@ public class YassActions implements DropTargetListener {
     public Vector<YassTable> getOpenTables(YassTable table) {
         Vector<YassTable> tables = new Vector<>();
         for (YassTable open : openTables) {
-            if (open.getDir().equals(table.getDir()) && open.getFilename().equals(table.getFilename())) {
+            if (Objects.equals(open.getDir(), table.getDir()) && Objects.equals(open.getFilename(), table.getFilename())) {
                 tables.add(open);
             }
         }
         return tables;
+    }
+
+    private Vector<YassTable> currentSongTracks() {
+        if (table.getDuetTrack() < 1) return new Vector<>(List.of(table));
+        return tablesForCurrentSongUpdate(getOpenTables(table), table);
     }
 
     static Vector<YassTable> tablesForCurrentSongUpdate(Vector<YassTable> matchingTables, YassTable activeTable) {

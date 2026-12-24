@@ -2,7 +2,7 @@
 
 ## Status
 
-Implemented for a shared song tempo grid in Yass Reincarnated.
+Implemented in Yass Reincarnated.
 
 ## Purpose
 
@@ -18,8 +18,18 @@ the notes, the audio and the beat grid when reopening a file.
 - The editor accepts change positions from 0 through 262144 and finite BPM
   values from 1 up to, but excluding, one trillion. At a repeated position,
   the last definition takes effect. Changes never appear as lyrics.
-- Saving preserves the grid and the notes' beat positions. Changes appear in
-  beat order before the notes, repeated after each player switch in a duet.
+- Duet singers share the header BPM and gap. Each singer has independent
+  changes, including changes at the same beat and changes at beat zero.
+  A singer with no changes stays at the header BPM. A shared section
+  applies to both singers.
+- Saving or autosaving preserves each singer's grid, notes and page breaks.
+  Changes appear in beat order before the notes in the relevant player section.
+  Save remains available from either singer while the duet has unsaved edits.
+  Switching singers before closing must not discard an edit without warning.
+- Switching singers keeps the audio position, visible time range and zoom.
+  Both tracks stay aligned by audio time. The ruler, snapping and BPM editor
+  follow the active singer. The editor identifies the singer, and applying,
+  undoing or redoing changes affects only that singer.
 - **Changes…** beside the BPM field opens the list of beats, BPM values and
   song timestamps. **Add** starts at the playhead or the next unused beat.
   Users can edit the beat and BPM directly, or remove a selected change.
@@ -46,5 +56,10 @@ the notes, the audio and the beat grid when reopening a file.
   shown by the ruler.
 - Add a change, edit its BPM, then cancel. No change is saved. Apply the
   same edit and undo it to return to the original grid.
+- In a duet with the same header, give P1 `B 8 240` and P2 `B 8 60`.
+  P1's beat 16 and P2's beat 10 line up at 1750 ms. Switch singers there.
+  The playhead stays still and the editor shows the new beat. Edit only P2,
+  switch to P1, then save and reopen. P1 retains its original change and P2
+  has the edit.
 - Open a song without changes and save it without adding any. No `B` lines
   are introduced.

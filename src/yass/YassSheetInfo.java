@@ -730,9 +730,10 @@ public class YassSheetInfo extends JPanel {
                         while (k < len) {
                             YassRow r1 = table.getRowAt(ij1[0] + k);
                             YassRow r2 = table2.getRowAt(ij2[0] + k);
-                            if (r1.getBeatInt() != r2.getBeatInt() ||
-                                    ! r1.getType().equals(r2.getType()) ||
-                                    r1.getLengthInt() != r2.getLengthInt() || r1.getHeightInt() != r2.getHeightInt() ||
+                            if (Math.round(table.beatToMs(r1.getBeatInt())) != Math.round(table2.beatToMs(r2.getBeatInt())) ||
+                                    Math.round(table.beatToMs(r1.getBeatInt() + r1.getLengthInt())) !=
+                                            Math.round(table2.beatToMs(r2.getBeatInt() + r2.getLengthInt())) ||
+                                    !r1.getType().equals(r2.getType()) || r1.getHeightInt() != r2.getHeightInt() ||
                                     ! r1.getText().equals(r2.getText())) {
                                 break;
                             }

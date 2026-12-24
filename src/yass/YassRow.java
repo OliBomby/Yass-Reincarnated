@@ -21,6 +21,9 @@ package yass;
 import org.apache.commons.lang3.StringUtils;
 import org.apache.commons.math3.util.Precision;
 
+import java.util.Collections;
+import java.util.Map;
+import java.util.TreeMap;
 import java.util.Vector;
 
 public class YassRow implements Cloneable, Comparable<Object> {
@@ -88,6 +91,23 @@ public class YassRow implements Cloneable, Comparable<Object> {
     private static String validTags = "";
     private static String validLines = "";
     private final String[] s = new String[5];
+    // On a combined duet, each P marker owns the B lines up to the next marker.
+    private Map<Integer, Double> sectionChanges = Map.of();
+
+    Map<Integer, Double> getSectionChanges() {
+        return sectionChanges;
+    }
+
+    void setSectionChanges(Map<Integer, Double> changes) {
+        sectionChanges = Collections.unmodifiableMap(new TreeMap<>(changes));
+    }
+
+    static YassRow player(int mask, boolean legacy, TempoMap tempo) {
+        YassRow marker = legacy ? new YassRow("P", Integer.toString(mask), "", "", "")
+                                : new YassRow("P" + mask, "", "", "", "");
+        marker.sectionChanges = tempo.changes();
+        return marker;
+    }
     private Vector<String[]> messages = null;
 
     public YassRow(String t, String b, String d, String h, String txt) {
@@ -122,6 +142,7 @@ public class YassRow implements Cloneable, Comparable<Object> {
         s[2] = r.s[2];
         s[3] = r.s[3];
         s[4] = r.s[4];
+        sectionChanges = r.sectionChanges;
     }
 
     public YassRow(String line) {
@@ -576,7 +597,7 @@ public class YassRow implements Cloneable, Comparable<Object> {
     }
 
     public YassRow clone() {
-        return new YassRow(s[0], s[1], s[2], s[3], s[4]);
+        return new YassRow(this);
     }
 
     public int compareTo(Object o) {

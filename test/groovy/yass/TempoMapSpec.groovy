@@ -5,6 +5,7 @@ import spock.lang.TempDir
 
 import javax.swing.*
 import java.awt.Dimension
+import java.awt.KeyboardFocusManager
 
 class TempoMapSpec extends Specification {
     @TempDir File folder
@@ -176,7 +177,7 @@ class TempoMapSpec extends Specification {
         table.tempoMap.changes() == [8:240d, 16:60d]
     }
 
-    def 'duet player sections each start with the shared tempo map'() {
+    def 'duet player sections can use identical tempo maps'() {
         given:
         def table = song('P1\nB 8 240\n: 12 4 0 one\nP2\nB 8 240\n: 16 4 0 two')
         def tracks = table.splitTable()
@@ -186,6 +187,222 @@ class TempoMapSpec extends Specification {
         tracks.every { it.beatToMs(16) == 1750 }
         table.plainText.readLines().findAll { !it.startsWith('#') } ==
                 ['P1', 'B 8 240', ': 12 4 0 one', 'P2', 'B 8 240', ': 16 4 0 two', 'E']
+    }
+
+    def 'duet changes survive merging, saving and reopening #extension with independent singer timing'() {
+        given:
+        def table = song('#P1:Alice\n#P2:Bob\nP 1\nB 8 240\n: 16 4 0 one\n- 21\nB 22 180\n: 23 2 1 next\nP 2\nB 8 60\n: 10 1 0 two')
+        def tracks = table.splitTable()
+        def file = new File(folder, 'duet.txt' + extension)
+
+        expect:
+        tracks*.duetTrackName == ['Alice', 'Bob']
+        tracks*.tempoMap*.changes() == [[8:240d, 22:180d], [8:60d]]
+        tracks.collect { it.beatToMs(it.firstNote.beatInt) } == [1750d, 1750d]
+        tracks.collect {
+            int index = it.modelData.findIndexOf { row -> row.note }
+            long[] times = new long[2]
+            it.getSelection(index, index, times, null, false)
+            times.toList()
+        } == [[1750000L, 2000000L], [1750000L, 2000000L]]
+
+        when:
+        tracks[1].setBpmChanges([0:120d, 8:90.5d])
+        def merged = YassTable.mergeTables(tracks, table.properties)
+        def result = merged.writeSongFile(file.path)
+        def reopened = new YassTable()
+        reopened.init(table.properties)
+
+        then:
+        result.written()
+        result.verificationIssue() == null
+        reopened.loadFile(file.path)
+        reopened.plainText.readLines().findAll { !it.startsWith('#') } ==
+                ['P1', 'B 8 240', 'B 22 180', ': 16 4 0 one', '- 21', ': 23 2 1 next',
+                 'P2', 'B 0 120', 'B 8 90.5', ': 10 1 0 two', 'E']
+        reopened.splitTable()*.duetTrackName == ['Alice', 'Bob']
+        reopened.splitTable()*.tempoMap*.changes() == tracks*.tempoMap*.changes()
+        merged.splitTable()*.tempoMap*.changes() == tracks*.tempoMap*.changes()
+
+        where:
+        extension << ['', '.bak']
+    }
+
+    def 'a singer without changes stays on the header tempo after editing the other singer and undoing'() {
+        given:
+        def table = song('#P2:Bob\nP1\n: 12 4 0 one\nP2\nB 8 240\n: 12 4 0 two')
+        def tracks = table.splitTable()
+        def active = tracks[1]
+        active.resetUndo()
+        active.addUndo()
+
+        when:
+        SwingUtilities.invokeAndWait {
+            def editor = new TempoEditor(active, 12)
+            assert editor.dialogTitle().contains('P2') && editor.dialogTitle().contains('Bob')
+            assert editor.grid.getValueAt(0, 1) == '240'
+            editor.grid.setValueAt('60', 0, 1)
+            assert editor.applyChanges()
+        }
+
+        then:
+        tracks*.beatToMs(12) == [1750d, 2250d]
+        YassTable.mergeTables(tracks, table.properties).plainText.readLines().findAll { !it.startsWith('#') } ==
+                ['P1', ': 12 4 0 one', 'P2', 'B 8 60', ': 12 4 0 two', 'E']
+
+        when:
+        active.undoRows()
+        then:
+        tracks*.beatToMs(12) == [1750d, 1500d]
+
+        when:
+        active.redoRows()
+        then:
+        tracks*.beatToMs(12) == [1750d, 2250d]
+    }
+
+    def 'switching singers changes grid and snapping while note edges and the playhead stay on the audio axis'() {
+        given:
+        def tracks = song('P1\nB 8 240\n: 16 4 0 one\nP2\nB 8 60\n: 10 1 0 two').splitTable()
+        when:
+        SwingUtilities.invokeAndWait {
+            def sheet = new YassSheet()
+            def viewport = new JViewport()
+            viewport.setSize(800, 420)
+            viewport.setExtentSize(new Dimension(800, 420))
+            viewport.setView(sheet)
+            sheet.setDuration(30000)
+            tracks.each { sheet.addTable(it); it.setSheet(sheet) }
+            sheet.setActiveTable(0)
+            sheet.setZoom(30d)
+            int start = sheet.toTimeline(1750)
+            int cursor = sheet.toTimeline(1875)
+            sheet.setPlayerPosition(cursor)
+            assert sheet.timelineToBeat(start) == 16
+            assert sheet.timelineToBeat(cursor) == 18
+            def first = sheet.rects[0][tracks[0].modelData.findIndexOf { it.note }]
+            def second = sheet.rects[1][tracks[1].modelData.findIndexOf { it.note }]
+            assert first.x == second.x && first.width == second.width && first.width == 58
+            sheet.setActiveTable(1)
+            assert sheet.playerPosition == cursor
+            assert sheet.fromTimeline(sheet.playerPosition) == 1875
+            assert sheet.timelineToBeat(start) == 10
+            assert sheet.timelineToBeat(cursor) == 11
+            assert sheet.editTimeAt(cursor) == 2000
+            assert sheet.beatToTimeline(11) == start + 60
+            assert first.x == second.x && first.width == second.width
+            sheet.setActiveTable(0)
+            assert sheet.editTimeAt(cursor) == 1875
+        }
+        then:
+        noExceptionThrown()
+    }
+
+    def 'shared and repeated sections contribute changes only to their singers and keep the original preamble'() {
+        given:
+        def table = song('B 0 90\nP3\nB 4 120\n: 4 1 0 both\nP1\nB 8 240\n: 8 2 0 one\nP2\nB 8 60\n: 8 4 0 two\nP1\nB 16 180\n: 16 2 0 more')
+        def tracks = table.splitTable()
+        def merged = YassTable.mergeTables(tracks, table.properties)
+
+        expect:
+        tracks*.tempoMap*.changes() == [[4:120d, 8:240d, 16:180d], [4:120d, 8:60d]]
+        tracks*.beatToMs(4) == [750d, 750d]
+        tracks*.firstNote*.text == ['both', 'both']
+        merged.plainText.readLines().findAll { !it.startsWith('#') }.take(3) == ['B 0 90', 'P1', 'B 4 120']
+        merged.splitTable()*.tempoMap*.changes() == tracks*.tempoMap*.changes()
+        YassPlayer.fallbackDurationMicros(tracks) == 2250000L
+    }
+
+    def 'duet relative offsets restart at each singer while B beats and header precision survive #filename'() {
+        given:
+        def props = Stub(YassProperties) {
+            getUsFormatVersion() >> UltrastarHeaderTagVersion.OLDY
+            isLegacyDuet() >> true
+            getProperty('duetsinger-tag', 'P') >> 'P'
+        }
+        def table = new YassTable()
+        table.init(props)
+        assert table.setText(header.replace('120', '120.125').replace('250', '250.5') +
+                '#RELATIVE:YES\nP 1\nB 8 240\n: 0 4 0 one\n- 12\n: 4 2 0 next\nP 2\nB 8 60\n: 10 1 0 two\nE')
+        def tracks = table.splitTable()
+        def file = new File(folder, filename)
+
+        when:
+        def result = YassTable.mergeTables(tracks, props).writeSongFile(file.path)
+        def reopened = new YassTable()
+        reopened.init(props)
+
+        then:
+        result.written()
+        result.verificationIssue() == null
+        reopened.loadFile(file.path)
+        reopened.BPM == 120.125d
+        reopened.gap == 250.5d
+        reopened.splitTable()*.tempoMap*.changes() == [[8:240d], [8:60d]]
+        reopened.splitTable().collect { it.modelData.findAll { row -> row.note }*.beatInt } == [[0, 16], [10]]
+        file.text.readLines().containsAll(['P 1', 'P 2'])
+
+        where:
+        filename << ['legacy.txt', 'legacy.txt.bak']
+    }
+
+    def 'switching back to the unchanged singer keeps Save enabled and saves the edited duet'() {
+        given:
+        def file = new File(folder, 'save.txt')
+        def table = song('#LANGUAGE:English\nP1\n: 12 4 0 one\nP2\nB 8 240\n: 16 4 0 two')
+        table.dir = folder.path
+        table.filename = file.name
+        def props = table.properties
+        def player = Stub(YassPlayer, constructorArgs: [null, props])
+        def lyrics = Stub(YassLyrics, constructorArgs: [props])
+        YassActions actions
+        def sheet = new YassSheet()
+        int cursor
+
+        when:
+        SwingUtilities.invokeAndWait {
+            def viewport = new JViewport()
+            viewport.setSize(800, 420)
+            viewport.setView(sheet)
+            sheet.setDuration(30000)
+            actions = new YassActions(sheet, player, lyrics)
+            actions.@prop = props
+            actions.@main = new JPanel()
+            actions.tab = actions.@main
+            table.splitTable().each { source ->
+                def track = new YassTable()
+                track.init(props)
+                assert track.loadTable(source, true)
+                track.setSaved(true)
+                sheet.addTable(track)
+                track.setSheet(sheet)
+                actions.@openTables.add(track)
+            }
+            sheet.setActiveTable(1)
+            sheet.setZoom(30d)
+            actions.setActiveTable(sheet.activeTable)
+            sheet.activeTable.setBpmChanges([8:60d])
+            cursor = sheet.toTimeline(1812.5d)
+            sheet.setPlayerPosition(cursor)
+            actions.activateTrack(0)
+        }
+        SwingUtilities.invokeAndWait {
+            assert sheet.activeTable.isSaved()
+            assert sheet.playerPosition == cursor
+            assert sheet.snapTimelineX(cursor) == sheet.beatToTimeline(13)
+            assert actions.@saveTrack.enabled
+            actions.save(actions.currentSongTracks())
+            assert !actions.@saveTrack.enabled
+        }
+
+        then:
+        file.readLines('UTF-8').findAll { !it.startsWith('#') } ==
+                ['P1', ': 12 4 0 one', 'P2', 'B 8 60', ': 16 4 0 two', 'E']
+
+        cleanup:
+        if (actions != null) {
+            KeyboardFocusManager.currentKeyboardFocusManager.removeKeyEventDispatcher(actions.@editorKeyDispatcher)
+        }
     }
 
     def 'tap recording snaps both edges using the local tempo'() {

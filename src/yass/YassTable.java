@@ -96,6 +96,8 @@ public class YassTable extends JTable {
     private boolean saveVerificationWarning;
     private boolean timingTagSanityTouched = false;
     private TempoMap tempoMap = new TempoMap(bpm, Map.of());
+    // B lines before the first P marker are reset by Performous. Retain them on save.
+    private Map<Integer, Double> duetPreamble = Map.of();
     private boolean isLoading = false;
     private String encoding = null;
     private boolean showMessages = true;
@@ -266,7 +268,8 @@ public class YassTable extends JTable {
                 // errors may affect unchanged notes
                 // so always update all rows
                 if (t == TableModelEvent.UPDATE) {
-                    sheet.updateActiveTable(); // todo really active?
+                    if (sheet.getActiveTable() == this) sheet.updateActiveTable();
+                    else sheet.update();
                     sheet.repaint();
                     sheet.firePropsChanged();
                 }
@@ -297,6 +300,7 @@ public class YassTable extends JTable {
         gap = 0;
         bpm = 100;
         tempoMap = new TempoMap(bpm, Map.of());
+        duetPreamble = Map.of();
         vgap = 0;
         start = 0;
         end = -1;
@@ -591,8 +595,7 @@ public class YassTable extends JTable {
     public void setBPM(double b) {
         bpm = b;
         tempoMap = new TempoMap(bpm, tempoMap.changes());
-        DecimalFormat decimalFormat = new DecimalFormat("#.##", DecimalFormatSymbols.getInstance(Locale.US));
-        String s = decimalFormat.format(b);
+        String s = TempoMap.format(b);
         YassRow r = tm.getCommentRow("BPM:");
         if (r == null) {
             r = new YassRow("#", "BPM:", s, "", "");
@@ -1934,6 +1937,7 @@ public class YassTable extends JTable {
         if (t == null)
             return false;
         tempoMap = t.tempoMap;
+        duetPreamble = withDuet ? t.duetPreamble : Map.of();
         setSaved(t.isSaved());
         dir = t.dir;
         txtFilename = t.txtFilename;
@@ -1954,6 +1958,7 @@ public class YassTable extends JTable {
         setPreventRelativeToAbsoluteConversion(t.isPreventRelativeToAbsoluteConversion());
         for (YassRow r : t.getModelData()) {
             addRow(r.toString());
+            if (r.isP()) tm.getData().lastElement().setSectionChanges(r.getSectionChanges());
         }
         languageUtils = new YassLanguageUtils();
         if (StringUtils.isEmpty(getLanguage())) {
@@ -2073,16 +2078,28 @@ public class YassTable extends JTable {
     }
 
     private void readSongRows(BufferedReader input) throws IOException {
+        YassRow section = null;
         var changes = new TreeMap<Integer, Double>();
         String line;
         while ((line = input.readLine()) != null) {
             if (line.startsWith("B")) {
                 parseTempoChange(line, changes);
-            } else if (!addRow(line)) {
-                throw new IOException("Invalid data");
+                continue;
+            }
+            int before = tm.getRowCount();
+            if (!addRow(line)) throw new IOException("Invalid data");
+            if (tm.getRowCount() > before && tm.getRowAt(before).isP()) {
+                setSectionTempo(section, changes);
+                section = tm.getRowAt(before);
+                changes.clear();
             }
         }
-        tempoMap = new TempoMap(bpm, changes);
+        setSectionTempo(section, changes);
+    }
+
+    private void setSectionTempo(YassRow section, Map<Integer, Double> changes) {
+        if (section == null) tempoMap = new TempoMap(bpm, changes);
+        else section.setSectionChanges(changes);
     }
 
     private static void parseTempoChange(String line, Map<Integer, Double> changes) {
@@ -2134,15 +2151,17 @@ public class YassTable extends JTable {
 
     // Performous resolves both ends as each note is read and resets the map at every P line.
     private String tempoLinesBefore(int index, String newline) {
-        if (tempoMap.changes().isEmpty()) return "";
-        YassRow row = tm.getRowAt(index);
-        if (row.isComment() || row.isP()) return "";
-        if (index > 0) {
-            YassRow previous = tm.getRowAt(index - 1);
-            if (!previous.isComment() && !previous.isP()) return "";
+        YassRow previous = index > 0 ? tm.getRowAt(index - 1) : null;
+        Map<Integer, Double> changes;
+        if (previous != null && previous.isP()) {
+            changes = previous.getSectionChanges();
+        } else {
+            if (tm.getRowAt(index).isComment() || (previous != null && !previous.isComment())) return "";
+            changes = tempoMap.changes();
         }
+        if (changes.isEmpty()) return "";
         StringBuilder lines = new StringBuilder();
-        tempoMap.changes().forEach((beat, value) ->
+        changes.forEach((beat, value) ->
                 lines.append("B ").append(beat).append(' ').append(TempoMap.format(value)).append(newline));
         return lines.toString();
     }
@@ -2178,8 +2197,8 @@ public class YassTable extends JTable {
             JOptionPane.showMessageDialog(YassUtils.resolveDialogOwner(this), text);
             return new FileSaveResult(false, null);
         }
-        boolean isRel = isRelative() && !prop.isUnityOrNewer();
         boolean backup = filename.endsWith(".bak");
+        boolean isRel = isRelative() && (backup || !prop.isUnityOrNewer());
         boolean isUnityFormat = prop.getUsFormatVersion().getNumericVersion() >= 1d;
         String p = prop.getProperty("utf8-without-bom");
         boolean utf8WithoutBom = isUnityFormat || (p != null && p.equals("true"));
@@ -2188,7 +2207,7 @@ public class YassTable extends JTable {
         boolean utf8Always = isUnityFormat || (p != null && p.equals("true"));
 
         boolean success = false;
-        boolean removeRelative = isRelative() && prop.isUnityOrNewer();
+        boolean removeRelative = !backup && isRelative() && prop.isUnityOrNewer();
         try {
             File f = new File(filename);
             if (f.exists()) {
@@ -2223,15 +2242,11 @@ public class YassTable extends JTable {
             for (int i = 0; i < rows; i++) {
                 YassRow r = tm.getRowAt(i);
                 if (isRel) {
-                    if (r.isPageBreak() && i + 1 < rows) {
-                        int currentBeat = r.getBeatInt();
-                        r.setBeat(currentBeat);
-                        r.setSecondBeat(currentBeat);
-                    }
+                    if (r.isP()) relPageBreak = lastPageBreak = 0;
                     if (r.isNote()) {
                         s = r.toString(relPageBreak);
                     } else if (r.isPageBreak()) {
-                        relPageBreak = r.getBeatInt();
+                        relPageBreak = r.getSecondBeatInt();
                         s = r.toString(lastPageBreak);
                         lastPageBreak = relPageBreak;
                     } else {
@@ -2310,7 +2325,8 @@ public class YassTable extends JTable {
             LOGGER.log(Level.WARNING, "Could not verify the saved song " + filename, e);
             return "The saved file could not be reopened as a song.\n" + e.getLocalizedMessage();
         }
-        if (!tempoMap.changes().equals(reopened.tempoMap.changes())) {
+        if (!tempoMap.changes().equals(reopened.tempoMap.changes()) ||
+                !playerTempos().equals(reopened.playerTempos())) {
             return "The BPM changes differ after reopening the song.";
         }
         List<String> readRows = reopened.tm.getData().stream().map(YassTable::rowForSaveVerification).toList();
@@ -2325,6 +2341,10 @@ public class YassTable extends JTable {
             return "Expected " + expectedRows.size() + " rows, but read back " + readRows.size() + ".";
         }
         return reopenedSuccessfully ? null : "The saved file could not be reopened as a song.";
+    }
+
+    private List<Map<Integer, Double>> playerTempos() {
+        return tm.getData().stream().filter(YassRow::isP).map(YassRow::getSectionChanges).toList();
     }
 
     private static String rowForSaveVerification(YassRow row) {
@@ -2665,9 +2685,10 @@ public class YassTable extends JTable {
 
         if (s.charAt(0) == 'B') {
             try {
-                var changes = new TreeMap<>(tempoMap.changes());
+                YassRow section = tm.getData().reversed().stream().filter(YassRow::isP).findFirst().orElse(null);
+                var changes = new TreeMap<>(section == null ? tempoMap.changes() : section.getSectionChanges());
                 parseTempoChange(s, changes);
-                tempoMap = new TempoMap(bpm, changes);
+                setSectionTempo(section, changes);
                 return true;
             } catch (IllegalArgumentException invalid) {
                 return false;
@@ -2700,8 +2721,7 @@ public class YassTable extends JTable {
                     // bpm or gap are set to 0 for invalid input
                     bpm = Double.parseDouble(s.replace(',', '.'));
                     tempoMap = new TempoMap(bpm, tempoMap.changes());
-                    DecimalFormat decimalFormat = new DecimalFormat("#.##", new DecimalFormatSymbols(Locale.US));
-                    s = decimalFormat.format(bpm);
+                    s = TempoMap.format(bpm);
                 } else if (tag.equals("GAP:")) {
                     gap = Double.parseDouble(s.replace(',', '.'));
                 } else if (tag.equals("START:")) {
@@ -2771,6 +2791,7 @@ public class YassTable extends JTable {
                 }
             } else if (isRelative && !preventRelativeToAbsoluteConversion) {
                 relativePageBreak += Integer.parseInt(time);
+                time = Integer.toString(relativePageBreak);
             }
             tm.addRow("-", time, time2, "", "");
             return true;
@@ -2867,6 +2888,7 @@ public class YassTable extends JTable {
             String pnum = line.substring(1).trim();
             try {
                 int currentPlayer = Integer.parseInt(pnum);
+                relativePageBreak = 0;
 
                 if (prop.getUsFormatVersion().getNumericVersion() < 1d && prop.isLegacyDuet()) {
                     tm.addRow("P", pnum, "", "", "", ""); // add space (not stored, see YassRow.toString)
@@ -2874,7 +2896,6 @@ public class YassTable extends JTable {
                     tm.addRow("P" + pnum, "", "", "", "", "");
                 }
                 if (currentPlayer > 0) {
-                    if (currentPlayer == 3) currentPlayer = 0; // P0 = P3 = both
                     maxP = Math.max(maxP, currentPlayer);
                 }
                 return true;
@@ -8887,6 +8908,7 @@ public class YassTable extends JTable {
         for (int i = 0; i < rows; i++) {
             YassRow r = tm.getRowAt(i);
             if (isRel && !preventRelativeToAbsoluteConversion) {
+                if (r.isP()) relPageBreak = 0;
                 int revert = -1;
                 if (r.isPageBreak() && i + 1 < rows) {
                     // set 2nd beat to next note
@@ -9273,47 +9295,37 @@ public class YassTable extends JTable {
                 }
                 t.setDir(getDir());
                 t.setFilename(getFilename());
-                t.setBPM(getBPM());
-                t.tempoMap = tempoMap;
-                t.setGap(getGap());
+                // The header was copied verbatim. Avoid rounding its BPM or gap via the UI setters.
+                t.bpm = bpm;
+                t.gap = gap;
+                t.isRelative = isRelative();
+                t.setPreventRelativeToAbsoluteConversion(t.isRelative);
             }
 
-            // extract player notes
-            Vector<YassRow>[] tracksData = new Vector[trackTables.size()];
-            for (int i = 0; i < tracksData.length; i++)
-                tracksData[i] = trackTables.elementAt(i).getModelData();
-            int p = 0;
+            // A shared section targets every singer in its mask. Keep each singer's
+            // changes separate even if two sections change tempo at the same beat.
+            var changes = new ArrayList<TreeMap<Integer, Double>>(trackCount);
+            for (int i = 0; i < trackCount; i++) changes.add(new TreeMap<>());
+            boolean firstBodyRow = true;
+            int mask = 0;
             for (YassRow r : getModelData()) {
-                if (r.isComment())
-                    continue;
+                if (r.isComment()) continue;
+                if (firstBodyRow && !tempoMap.changes().isEmpty()) {
+                    if (r.isP()) {
+                        for (YassTable track : trackTables) track.duetPreamble = tempoMap.changes();
+                    } else {
+                        // Notes before any marker are shared, including their tempo changes.
+                        for (var map : changes) map.putAll(tempoMap.changes());
+                    }
+                }
+                firstBodyRow = false;
                 if (r.isP()) {
-                    String player = StringUtils.isEmpty(r.getBeat()) && r.getType().length() > 1 ? r.getType()
-                                                                                                    .substring(1)
-                                                                                                    .trim() : r.getBeat();
-                    try {
-                        p = Integer.parseInt(player);
-                    } catch (Exception e) {
-                        p = 0;
-                    }
-                    continue;
+                    String player = r.getBeat().isEmpty() ? r.getType().substring(1).trim() : r.getBeat();
+                    mask = Integer.parseInt(player);
                 }
-                if (r.isNote() && p == 0) { // add to all players
-                    for (int i = 0; i < trackTables.size(); i++)
-                        tracksData[i].addElement(new YassRow(r));
-                }
-                if (r.isNote() && p > 0) { // add to all player in bitmask
-                    for (int k : YassUtils.getBitMask(p))
-                        tracksData[k].addElement(new YassRow(r));
-                } else if (r.isPageBreak()) {
-                    for (Vector<YassRow> trackData : tracksData) {
-                        int lastIndex = trackData.size() - 1;
-                        YassRow lastRow = lastIndex >= 0 ? trackData.elementAt(lastIndex) : null;
-                        if (lastRow != null && lastRow.isNote()) // skip other-player page breaks
-                            trackData.addElement(new YassRow(r));
-                    }
-                } else if (r.isEnd()) {
-                    for (Vector<YassRow> trackData : tracksData) {
-                        // skip other-player page breaks
+                if (r.isEnd()) {
+                    for (YassTable track : trackTables) {
+                        Vector<YassRow> trackData = track.getModelData();
                         int lastIndex = trackData.size() - 1;
                         YassRow last = trackData.elementAt(lastIndex);
                         while (last.isPageBreak()) {
@@ -9324,7 +9336,20 @@ public class YassTable extends JTable {
                         }
                         trackData.addElement(new YassRow(r));
                     }
+                    continue;
                 }
+                for (int i = 0; i < trackCount; i++) {
+                    if (mask != 0 && (mask & (1 << i)) == 0) continue;
+                    Vector<YassRow> data = trackTables.get(i).getModelData();
+                    if (r.isP()) {
+                        changes.get(i).putAll(r.getSectionChanges());
+                    } else if (r.isNote() || (r.isPageBreak() && !data.isEmpty() && data.lastElement().isNote())) {
+                        data.add(new YassRow(r));
+                    }
+                }
+            }
+            for (int i = 0; i < trackCount; i++) {
+                trackTables.get(i).tempoMap = new TempoMap(bpm, changes.get(i));
             }
         } catch (Exception e) {
             LOGGER.log(Level.INFO, e.getMessage(), e);
@@ -9345,11 +9370,16 @@ public class YassTable extends JTable {
         return true;
     }
 
+    boolean sharesDuetWith(YassTable other) {
+        return duetTrack > 0 && other != null && other.duetTrack > 0 &&
+                Objects.equals(dir, other.dir) && Objects.equals(txtFilename, other.txtFilename);
+    }
+
     public static boolean sameBPM(Vector<YassTable> tables) {
         if (tables != null && tables.size() >= 2) {
             YassTable masterTable = tables.firstElement();
             for (YassTable t : tables) {
-                if (t.getBPM() != masterTable.getBPM() || !t.tempoMap.changes().equals(masterTable.tempoMap.changes()))
+                if (t.getBPM() != masterTable.getBPM())
                     return false;
             }
         }
@@ -9359,19 +9389,17 @@ public class YassTable extends JTable {
     public static YassTable mergeTables(Vector<YassTable> tables, YassProperties prop) {
         if (tables == null || tables.size() < 2)
             return null;
-        // copy all tables
-        Vector<YassTable> tables2 = new Vector<>();
-        for (YassTable t : tables) {
-            YassTable t2 = new YassTable();
-            t2.init(prop);
-            t2.loadTable(t, true);
-            tables2.add(t2);
-        }
-
-        // assure all tables share same gap/bpm/start/end
-        if (!YassTable.sameBPM(tables))
-            throw new IllegalArgumentException("BPM");
-        if (!YassTable.sameGap(tables)) {
+        if (!sameBPM(tables)) throw new IllegalArgumentException("BPM");
+        if (!sameGap(tables)) {
+            // Gap normalization mutates beats, so only this path needs working copies.
+            Vector<YassTable> copies = new Vector<>();
+            for (YassTable t : tables) {
+                YassTable copy = new YassTable();
+                copy.init(prop);
+                copy.loadTable(t, true);
+                copies.add(copy);
+            }
+            tables = copies;
             // new gap = minimum of all first notes (in ms)
             double gapMs = Double.MAX_VALUE;
             for (YassTable t : tables) {
@@ -9382,7 +9410,7 @@ public class YassTable extends JTable {
                     gapMs = ms;
             }
             // set same gap on all tracks, recalculate beats
-            for (YassTable t : tables2) {
+            for (YassTable t : tables) {
                 int rounded = 0;
                 // recalculate beats
                 for (YassRow r : t.getModelData()) {
@@ -9413,13 +9441,13 @@ public class YassTable extends JTable {
         }
 
         // copy header from first table
-        YassTable masterTable = tables2.firstElement();
+        YassTable masterTable = tables.firstElement();
         YassTable res = new YassTable();
         res.init(prop);
         res.setDir(masterTable.getDir());
         res.bpm = masterTable.bpm;
         res.gap = masterTable.gap;
-        res.tempoMap = masterTable.tempoMap;
+        res.tempoMap = new TempoMap(res.bpm, masterTable.duetPreamble);
         Vector<YassRow> resData = res.getModelData();
         for (YassRow r : masterTable.getModelData()) {
             if (!r.isComment())
@@ -9428,8 +9456,9 @@ public class YassTable extends JTable {
         }
         int i = 1;
         String duetTag = determineDuetTag(prop);
-        for (YassTable t : tables2) {
+        for (YassTable t : tables) {
             String name = t.getDuetTrackName();
+            res.duetSingerNames[i - 1] = name;
             if (name != null && name.trim().length() > 0)
                 resData.addElement(new YassRow("#", duetTag + i + ":", name, "", ""));
             i++;
@@ -9438,15 +9467,12 @@ public class YassTable extends JTable {
         try {
             // notes sorted by player
             i = 1;
-            for (YassTable t : tables2) {
-                if (prop.isLegacyDuet()) {
-                    resData.addElement(new YassRow("P", i + "", "", "", ""));
-                } else {
-                    resData.addElement(new YassRow("P" + i, "", "", "", ""));
-                }
+            for (YassTable t : tables) {
+                res.maxP = i;
+                resData.addElement(YassRow.player(i, prop.isLegacyDuet(), t.tempoMap));
                 for (YassRow r : t.getModelData()) {
                     if (r.isNoteOrPageBreak())
-                        resData.addElement(r);
+                        resData.addElement(new YassRow(r));
                 }
                 i <<= 1;
             }

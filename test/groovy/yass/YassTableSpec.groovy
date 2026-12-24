@@ -944,14 +944,14 @@ class YassTableSpec extends Specification {
         songFile.readLines('UTF-8').contains('- 8  ')
 
         when:
-        table.getCommentRow('BPM:').setComment('120.123')
+        table.getCommentRow('BPM:').setComment('120.1200')
         def warned = table.writeSongFile(songFile.path)
         table.markManuallySaved(warned.verificationIssue() != null)
 
         then:
         warned.written()
-        warned.verificationIssue() == 'Row 3 differs.\nExpected: [#BPM:120.123]\nRead back: [#BPM:120.12]'
-        songFile.readLines('UTF-8').contains('#BPM:120.123')
+        warned.verificationIssue() == 'Row 3 differs.\nExpected: [#BPM:120.1200]\nRead back: [#BPM:120.12]'
+        songFile.readLines('UTF-8').contains('#BPM:120.1200')
         table.isSaved()
         table.needsManualSave()
 
@@ -962,7 +962,7 @@ class YassTableSpec extends Specification {
         then:
         repeated.written()
         repeated.verificationIssue() == warned.verificationIssue()
-        songFile.readLines('UTF-8').contains('#BPM:120.123')
+        songFile.readLines('UTF-8').contains('#BPM:120.1200')
 
         when:
         table.getCommentRow('BPM:').setComment('120.12')

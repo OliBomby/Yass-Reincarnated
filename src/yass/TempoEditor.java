@@ -109,21 +109,32 @@ final class TempoEditor extends JPanel {
                 time / 60000, time / 1000 % 60, time % 1000);
     }
 
+    String dialogTitle() {
+        String title = I18.get("tempo_title");
+        if (song.getDuetTrack() < 1) return title;
+        String name = song.getDuetTrackName();
+        return title + " — P" + song.getDuetTrack() + (name == null || name.isBlank() ? "" : " · " + name);
+    }
+
+    boolean applyChanges() {
+        if (grid.isEditing() && !grid.getCellEditor().stopCellEditing()) return false;
+        if (draft == null) return false;
+        song.setBpmChanges(draft.changes());
+        return true;
+    }
+
     void showDialog(Component owner, YassActions actions) {
         JDialog dialog = new JDialog(SwingUtilities.getWindowAncestor(owner),
-                I18.get("tempo_title"), Dialog.ModalityType.APPLICATION_MODAL);
+                dialogTitle(), Dialog.ModalityType.APPLICATION_MODAL);
         dialog.setDefaultCloseOperation(WindowConstants.DISPOSE_ON_CLOSE);
         dialog.setContentPane(this);
         cancel.addActionListener(e -> dialog.dispose());
         apply.addActionListener(e -> {
-            if (grid.isEditing() && !grid.getCellEditor().stopCellEditing()) return;
-            if (draft == null) return;
-            for (YassTable track : YassActions.tablesForCurrentSongUpdate(actions.getOpenTables(song), song)) {
-                track.setBpmChanges(draft.changes());
-            }
+            if (!applyChanges()) return;
             YassSheet sheet = actions.getSheet();
             sheet.update();
-            sheet.setPlayerPosition(sheet.beatToTimeline(cursor));
+            if (song.getDuetTrack() > 0) sheet.firePosChanged();
+            else sheet.setPlayerPosition(sheet.beatToTimeline(cursor));
             sheet.repaint();
             dialog.dispose();
         });

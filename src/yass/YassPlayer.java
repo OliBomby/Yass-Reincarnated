@@ -568,13 +568,24 @@ public class YassPlayer {
      * @param table
      */
     public void emptyMp3(YassTable table) {
-        long tempDuration = Math.max((long) table.getStart() * 1000, (long) table.getEnd() * 1000);
-        if (table.getRowCount() > 2 && table.getBPM() > 0) {
-            YassRow lastRow = table.getRowAt(table.getRowCount() - 2);
-            double lastBeatMs = table.beatToMs(lastRow.getBeatInt() + lastRow.getLengthInt());
-            tempDuration = Math.max(tempDuration, (long) lastBeatMs);
+        emptyMp3(List.of(table));
+    }
+
+    void emptyMp3(Collection<YassTable> tracks) {
+        duration = fallbackDurationMicros(tracks);
+    }
+
+    static long fallbackDurationMicros(Collection<YassTable> tracks) {
+        double endMs = 0;
+        for (YassTable track : tracks) {
+            endMs = Math.max(endMs, 1000d * Math.max(track.getStart(), track.getEnd()));
+            for (YassRow row : track.getModelData()) {
+                if (row.isNote()) {
+                    endMs = Math.max(endMs, track.beatToMs(row.getBeatInt() + row.getLengthInt()));
+                }
+            }
         }
-        duration = tempDuration * 1000;
+        return Math.round(endMs * 1000);
     }
 
     /**
