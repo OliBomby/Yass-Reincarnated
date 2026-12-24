@@ -2,6 +2,7 @@ package yass
 
 import com.nexes.wizard.Wizard
 import spock.lang.Specification
+import spock.lang.TempDir
 import yass.analysis.PitchDetector
 import yass.integration.separation.SeparationResult
 import yass.integration.transcription.openai.OpenAiTranscriptSegment
@@ -11,6 +12,7 @@ import yass.wizard.WizardTranscriptionState
 import yass.wizard.Lyrics
 
 import java.nio.file.Files
+import java.nio.file.Path
 
 class YassActionsWizardSpec extends Specification {
 
@@ -192,55 +194,38 @@ E
         refined.segments[1].words*.startMs.collect { beatForMs(it, gapMs, bpm) } == [90, 98, 118]
     }
 
-    def "creates Moloko Indigo table and prints non-empty YassTable lyric rows"() {
+    def "creating a song preserves manual lyrics across blank lines"(@TempDir Path songRoot) {
         given:
-        def lyricsFile = new File("C:/Users/User/.yass/indigo.txt")
-        assert lyricsFile.isFile()
-        def songRoot = Files.createTempDirectory("yass-wizard-indigo")
-        def dummyAudio = Files.createTempFile("wizard-dummy-audio", ".mp3")
+        def lines = ["One two three four", "Red blue green gold", "Sun moon stars sky"]
+        def dummyAudio = Files.createFile(songRoot.resolve("input.mp3"))
         def properties = new YassProperties()
         def wizard = new Wizard()
         wizard.setValue("language", "English")
         wizard.setValue("bpm", "300")
         def lyrics = new Lyrics(wizard, properties)
-        lyrics.setText(lyricsFile.getText("UTF-8"))
+        lyrics.setText(lines.join("\n\n"))
         def tableText = lyrics.getTable()
         def values = [
-                artist: "Moloko", title: "Indigo", language: "English", genre: "Other", bpm: "300",
+                artist: "Test Artist", title: "Test Song", language: "English", genre: "Other", bpm: "300",
                 filename: dummyAudio.toString(), folder: "", songdir: songRoot.toString(),
                 melodytable: tableText, encoding: ""
         ] as Hashtable
 
         when:
         def songFile = YassUtils.createSong(null, values, properties)
-        def createdText = Files.readString(new File(songFile).toPath())
         def createdTable = new YassTable()
         createdTable.init(properties)
-        assert createdTable.setText(createdText)
-        def noteRows = createdTable.rows.findAll { it.isNote() }
-        def nonEmptyNoteRows = noteRows.findAll { it.text != null && !it.text.trim().isEmpty() }
-        def emptyCommentRows = createdTable.rows.findAll { it.isComment() && it.toString() == "#" }
-        println("Wizard table:\n${createdText}")
-        if (nonEmptyNoteRows.isEmpty()) {
-            println("No non-empty YassTable lyric rows found.")
-        } else {
-            nonEmptyNoteRows.eachWithIndex { row, index ->
-                println("YassTable lyric row ${index + 1}: ${row.toString()}")
-            }
-        }
 
         then:
-        songFile.endsWith("Moloko - Indigo\\Moloko - Indigo.txt")
-        createdTable.artist == "Moloko"
-        createdTable.title == "Indigo"
-        noteRows.size() > 11
-        emptyCommentRows.empty
+        Path.of(songFile) == songRoot.resolve("Test Artist - Test Song").resolve("Test Artist - Test Song.txt")
+        createdTable.loadFile(songFile)
+        createdTable.artist == "Test Artist"
+        createdTable.title == "Test Song"
+        createdTable.noteRows.collect { it.text.replace(YassRow.SPACE, ' ' as char).trim() } ==
+                lines.collectMany { it.tokenize() }
+        !createdTable.modelData.any { it.isComment() && it.toString() == "#" }
 
         cleanup:
-        if (songRoot != null) {
-            songRoot.toFile().deleteDir()
-        }
-        Files.deleteIfExists(dummyAudio)
         wizard?.dialog?.dispose()
     }
 
