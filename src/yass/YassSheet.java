@@ -204,6 +204,8 @@ public class YassSheet extends JPanel implements YassPlaybackRenderer, Scrollabl
     boolean darkMode = false;
     private boolean autoTrim = false;
     private boolean temporaryZoomOff = false;
+    private int fittedViewX;
+    private double fittedBeatSize;
     private long lastMidiTime = -1;
     private long lastDragTime = -1;
     private int lyricsWidth = 400;
@@ -275,6 +277,8 @@ public class YassSheet extends JPanel implements YassPlaybackRenderer, Scrollabl
     private double uiScale = 1.0;
     private static final int PITCH_LINE_AMPLITUDE_GATE = 6;
     private int dragOffsetX = 0, dragOffsetY = 0, slideX = 0;
+    private int dragStartViewX;
+    private double dragStartBeatSize;
     private boolean middlePanActive = false;
     private int middlePanStartX = 0;
     private int middlePanStartY = 0;
@@ -840,7 +844,9 @@ public class YassSheet extends JPanel implements YassPlaybackRenderer, Scrollabl
             return;
         }
 
-        if (paintHeights) {
+        boolean fittingNote = hit >= 0 && hit < table.getRowCount() && hiliteCue != SLIDE
+                && table.getRowAt(hit).isNote() && followsPageFit();
+        if (paintHeights && !fittingNote) {
             int heightBoxTop = isAbsolutePitchViewEnabled() ? clip.y + TOP_LINE - 10 : TOP_LINE - 10;
             int heightBoxBottom = isAbsolutePitchViewEnabled()
                     ? getVerticalRenderHeight() - BOTTOM_BORDER
@@ -971,6 +977,7 @@ public class YassSheet extends JPanel implements YassPlaybackRenderer, Scrollabl
 
         YassRectangle rr = rect.elementAt(hit);
         YassRow r = table.getRowAt(hit);
+        if (fittingNote) px = p.x;
         if (dragMode == CENTER && r != null && r.isNote() && hasCenterDragPreview()) {
             updateCenterDragPreview(rr, px, py, rr.getPageMin());
             repaint();
@@ -1026,7 +1033,7 @@ public class YassSheet extends JPanel implements YassPlaybackRenderer, Scrollabl
         boolean isPageBreakMin = false;
         if (isPageBreak)
             isPageBreakMin = r.getBeatInt() == r.getSecondBeatInt();
-        int dx = timelineToBeat(px - dragOffsetX - (isPageBreak ? 2 : 1));
+        int dx = isPageBreak ? timelineToBeat(px - dragOffsetX - 2) : draggedNoteBeat(px);
         if (isPageBreakMin || dragMode == CENTER) {
             int oldx = r.getBeatInt();
             if (oldx != dx) {
@@ -1281,6 +1288,8 @@ public class YassSheet extends JPanel implements YassPlaybackRenderer, Scrollabl
                     return;
                 }
                 isMousePressed = true; // not while playing
+                dragStartViewX = getViewPosition().x;
+                dragStartBeatSize = wSize;
                 int x = e.getX();
                 int y = e.getY();
                 int button = getButtonXY(x, y);
@@ -2726,7 +2735,7 @@ public class YassSheet extends JPanel implements YassPlaybackRenderer, Scrollabl
             YassRow row = table.getRowAt(k);
             if (row != null) {
                 if (row.isNote()) {
-                    fallbackMinxFromRows = Math.min(fallbackMinxFromRows, beatToTimeline(row.getBeatInt()));
+                    fallbackMinxFromRows = Math.min(fallbackMinxFromRows, (int) noteLeftX(table, row.getBeatInt()));
                 } else if (row.isPageBreak()) {
                     fallbackMinxFromRows = Math.min(fallbackMinxFromRows, beatToTimeline(row.getSecondBeatInt()));
                 } else if (row.isEnd()) {
@@ -7199,6 +7208,14 @@ public class YassSheet extends JPanel implements YassPlaybackRenderer, Scrollabl
         centerDragTargetPitch = centerDragStartPitch;
     }
 
+    private int draggedNoteBeat(int px) {
+        int x = px - dragOffsetX - 1;
+        if (!isMousePressed || !followsPageFit()) return timelineToBeat(x);
+        // Keep the mouse mapped to the scale at press, even as the page refits.
+        int startX = dragStartViewX + x - clip.x;
+        return (int) Math.round(table.msToBeatExact(fromTimelineExact(startX, dragStartBeatSize)));
+    }
+
     private void updateCenterDragPreview(YassRectangle rectangle, int px, int py, int pageMin) {
         if (!hasCenterDragPreview() || rectangle == null) {
             return;
@@ -7211,8 +7228,11 @@ public class YassSheet extends JPanel implements YassPlaybackRenderer, Scrollabl
         if (previewY > maxY) {
             previewY = maxY;
         }
-        int previewX = px - dragOffsetX;
-        centerDragTargetBeat = timelineToBeat(previewX - 1);
+        int targetBeat = draggedNoteBeat(px);
+        if (centerDragTargetBeat != targetBeat) {
+            centerDragTargetBeat = targetBeat;
+            fitPageForNoteEdit();
+        }
         int deltaBeat = centerDragTargetBeat - centerDragStartBeat;
         int deltaY = (int) Math.round(previewY - centerDragOriginalRectY);
         for (Map.Entry<Integer, Point> entry : centerDragOriginalPositions.entrySet()) {
@@ -7279,8 +7299,12 @@ public class YassSheet extends JPanel implements YassPlaybackRenderer, Scrollabl
         }
     }
 
+    private double noteLeftX(YassTable track, int beat) {
+        return beatX(track, beat) + 1 + (paintHeights ? heightBoxWidth : 0);
+    }
+
     private void setNoteBounds(YassRectangle rectangle, YassTable track, int beat, int length) {
-        rectangle.x = beatX(track, beat) + 1 + (paintHeights ? heightBoxWidth : 0);
+        rectangle.x = noteLeftX(track, beat);
         rectangle.width = Math.max(1, beatSpan(track, beat, length) - 2);
     }
 
@@ -7676,9 +7700,13 @@ public class YassSheet extends JPanel implements YassPlaybackRenderer, Scrollabl
     }
 
     public double fromTimelineExact(double x) {
+        return fromTimelineExact(x, wSize);
+    }
+
+    private double fromTimelineExact(double x, double beatSize) {
         if (paintHeights)
             x -= heightBoxWidth;
-        return x * 60 * 1000L / (4.0 * bpm * wSize);
+        return x * 60 * 1000L / (4.0 * bpm * beatSize);
     }
 
     // wSize is the width of one header-tempo beat. Audio time stays linear in pixels.
@@ -7943,7 +7971,32 @@ public class YassSheet extends JPanel implements YassPlaybackRenderer, Scrollabl
         repaint();
     }
 
+    private boolean followsPageFit() {
+        // Absolute pitch allows manual pan and zoom without changing the page mode.
+        if ((YassTable.getZoomMode() != YassTable.ZOOM_ONE && !temporaryZoomOff)
+                || table.getPreventZoom() || wSize != fittedBeatSize) return false;
+        // A scroll pane can clamp the fitted margin at either end of the song.
+        Rectangle view = getClipBounds();
+        int clampedX = Math.max(0, Math.min(fittedViewX, getWidth() - view.width));
+        return view.x == fittedViewX || view.x == clampedX;
+    }
+
+    boolean fitPageForNoteEdit() {
+        if (!followsPageFit()) return false;
+        int first = table.getSelectionModel().getMinSelectionIndex();
+        int last = table.getSelectionModel().getMaxSelectionIndex();
+        if (first < 0 || !table.getRowAt(first).isNote()) return false;
+        int[] page = table.enlargeToPages(first, last);
+        if (page == null) return false;
+        setZoom(page[0], page[1], true, true);
+        return true;
+    }
+
     public void setZoom(int i, int j, boolean force) {
+        setZoom(i, j, force, false);
+    }
+
+    private void setZoom(int i, int j, boolean force, boolean timingEdit) {
         if (table == null)
             return;
         int min = Integer.MAX_VALUE;
@@ -7954,6 +8007,9 @@ public class YassSheet extends JPanel implements YassPlaybackRenderer, Scrollabl
             YassRow r = table.getRowAt(k);
             if (r.isNote()) {
                 beat = r.getBeatInt();
+                if (timingEdit && centerDragOriginalPositions.containsKey(k)) {
+                    beat += centerDragTargetBeat - centerDragStartBeat;
+                }
                 end = beat + r.getLengthInt();
             } else if (r.isPageBreak()) {
                 end = r.getSecondBeatInt();
@@ -7982,18 +8038,27 @@ public class YassSheet extends JPanel implements YassPlaybackRenderer, Scrollabl
         if (d <= 0) return;
         double span = (table.beatToMs(max) - table.beatToMs(min)) * table.getBPM() / 15000d;
         double val = span <= 0 ? d : d / span;
-        if (force || val < wSize) {
+        double newSize = val >= 1 ? (int) val : val;
+        double playerMs = fromTimelineExact(playerPos);
+        if ((force || val < wSize) && (!timingEdit || wSize != newSize)) {
             // adjust wSize
-            wSize = (int)val;
-            if (wSize == 0) wSize = val;
+            wSize = newSize;
             dim.setSize(toTimeline(duration), dim.height);
-            setSize(dim);
+            setSize(timingEdit ? getPreferredSize() : dim);
             if (isVisible()) {
                 validate();
                 update();
             }
+            if (timingEdit) setPlayerPosition(toTimeline(playerMs));
         }
-        scrollRectToVisible(i, j);
+        if (timingEdit) {
+            // Anchor to the earliest note, including previews, without recentering pitch.
+            setLeftX((int) noteLeftX(table, min));
+        } else {
+            scrollRectToVisible(i, j);
+        }
+        fittedViewX = getViewPosition().x;
+        fittedBeatSize = wSize;
     }
 
     private Timer slideTimer = null;

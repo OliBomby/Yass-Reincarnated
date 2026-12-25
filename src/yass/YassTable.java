@@ -2883,6 +2883,29 @@ public class YassTable extends JTable {
         return tm.getRowAt(row);
     }
 
+    private void followTimingEdit(int minBeat, int maxBeat) {
+        if (sheet == null) {
+            return;
+        }
+        if (sheet.getActiveTable() == this && sheet.fitPageForNoteEdit()) {
+            return;
+        }
+        if (minBeat != Integer.MAX_VALUE) {
+            int left = sheet.beatToTimeline(minBeat);
+            if (left < sheet.getLeftX()) {
+                sheet.setLeftX(left);
+                return;
+            }
+        }
+        if (maxBeat != Integer.MIN_VALUE) {
+            int right = sheet.beatToTimeline(maxBeat);
+            Rectangle view = sheet.getClipBounds();
+            if (right > view.x + view.width) {
+                sheet.setViewPosition(new Point(right - view.width, view.y));
+            }
+        }
+    }
+
     public void shiftBeat(int b) {
         int row;
         int[] rows = getSelectedRows();
@@ -2911,27 +2934,7 @@ public class YassTable extends JTable {
             }
         }
 
-        if (sheet != null) {
-            boolean scrolled = false;
-            if (minb < Integer.MAX_VALUE) {
-                int minx = sheet.beatToTimeline(minb);
-                if (minx < sheet.getLeftX()) {
-                    sheet.setLeftX(minx);
-                    scrolled = true;
-                }
-            }
-            if (!scrolled) {
-                // int minx = sheet.beatToTimeline(minb);
-                int maxx = sheet.beatToTimeline(maxb);
-                int w = sheet.getClipBounds().width;
-                if (maxx > sheet.getViewPosition().x + w) {
-                    sheet.setViewPosition(new Point(maxx - w, sheet.getViewPosition().y));
-                }
-            }
-        }
-        if (zoomMode == ZOOM_ONE && (sheet == null || !sheet.isAbsolutePitchViewEnabled())) {
-            zoomPage();
-        }
+        followTimingEdit(minb, maxb);
         updatePlayerPosition();
 
         preventLyricsUpdate(true);
@@ -2968,15 +2971,7 @@ public class YassTable extends JTable {
             }
         }
 
-        if (sheet != null && minb < Integer.MAX_VALUE) {
-            int minx = sheet.beatToTimeline(minb);
-            if (minx < sheet.getLeftX()) {
-                sheet.setLeftX(minx);
-            }
-        }
-        if (zoomMode == ZOOM_ONE && (sheet == null || !sheet.isAbsolutePitchViewEnabled())) {
-            zoomPage();
-        }
+        followTimingEdit(minb, Integer.MIN_VALUE);
         updatePlayerPosition();
 
         preventLyricsUpdate(true);
@@ -3251,15 +3246,7 @@ public class YassTable extends JTable {
                 minb = Math.min(beat, minb);
                 r.setLength(dur);
             }
-            if (sheet != null && minb < Integer.MAX_VALUE) {
-                int minx = sheet.beatToTimeline(minb);
-                if (minx < sheet.getLeftX()) {
-                    sheet.setLeftX(minx);
-                }
-            }
-            if (zoomMode == ZOOM_ONE && (sheet == null || !sheet.isAbsolutePitchViewEnabled())) {
-                zoomPage();
-            }
+            followTimingEdit(minb, Integer.MIN_VALUE);
             updatePlayerPosition();
 
             preventLyricsUpdate(true);
@@ -3325,15 +3312,7 @@ public class YassTable extends JTable {
             }
         }
 
-        if (sheet != null && minb < Integer.MAX_VALUE) {
-            int minx = sheet.beatToTimeline(minb);
-            if (minx < sheet.getLeftX()) {
-                sheet.setLeftX(minx);
-            }
-        }
-        if (zoomMode == ZOOM_ONE && (sheet == null || !sheet.isAbsolutePitchViewEnabled())) {
-            zoomPage();
-        }
+        followTimingEdit(minb, Integer.MIN_VALUE);
         updatePlayerPosition();
 
         preventLyricsUpdate(true);
@@ -3384,16 +3363,7 @@ public class YassTable extends JTable {
                 beat2 = beat1 + len;
                 maxb = Math.max(beat2, maxb);
             }
-            if (sheet != null) {
-                int maxx = sheet.beatToTimeline(maxb);
-                int w = sheet.getClipBounds().width;
-                if (maxx > sheet.getViewPosition().x + w) {
-                    sheet.setViewPosition(new Point(maxx - w, sheet.getViewPosition().y));
-                }
-            }
-            if (zoomMode == ZOOM_ONE && (sheet == null || !sheet.isAbsolutePitchViewEnabled())) {
-                zoomPage();
-            }
+            followTimingEdit(Integer.MAX_VALUE, maxb);
             updatePlayerPosition();
 
             preventLyricsUpdate(true);
@@ -3407,7 +3377,7 @@ public class YassTable extends JTable {
         int beat2 = 0;
         YassRow r = getRowAt(row);
         if (r.isNote()) {
-            int beat1 = r.getBeatInt() + d;
+            int beat1 = r.getBeatInt();
             int len = r.getLengthInt();
             len = Math.max(1, len + d);
             r.setLength(len);
@@ -3426,16 +3396,7 @@ public class YassTable extends JTable {
         if (next.isPageBreak() && r.getBeatInt() + r.getLengthInt() > next.getBeatInt()) {
             next.setBeat(next.getBeatInt() + 1);
         }
-        if (sheet != null) {
-            int maxx = sheet.beatToTimeline(maxb);
-            int w = sheet.getClipBounds().width;
-            if (maxx > sheet.getViewPosition().x + w) {
-                sheet.setViewPosition(new Point(maxx - w, sheet.getViewPosition().y));
-            }
-        }
-        if (zoomMode == ZOOM_ONE && (sheet == null || !sheet.isAbsolutePitchViewEnabled())) {
-            zoomPage();
-        }
+        followTimingEdit(Integer.MAX_VALUE, maxb);
 
         preventLyricsUpdate(true);
         tm.fireTableRowsUpdated(getSelectionModel().getMinSelectionIndex(),

@@ -11,6 +11,135 @@ import java.awt.event.MouseEvent
 
 class YassSheetSpec extends Specification {
 
+    def 'a fitted page stays visible when moving or resizing notes and fits again on return'() {
+        given:
+        I18.setDefaultLanguage()
+        def previousZoomMode = YassTable.zoomMode
+
+        when:
+        SwingUtilities.invokeAndWait {
+            def sheet = scrollingSheet(absolutePitch)
+            def table = sheet.activeTable
+            table.setRowSelectionInterval(first, last)
+            if (absolutePitch) {
+                sheet.viewPosition = new Point((int) sheet.viewPosition.x, (int) sheet.viewPosition.y + 10)
+            }
+            def original = sheet.viewPosition
+            def zoom = sheet.beatSize
+            assert (5..7).every { sheet.isVisible(it) }
+            table."$edit"(delta)
+            assert sheet.beatSize < zoom
+            assert sheet.viewPosition.y == original.y
+            assert (5..7).every { sheet.isVisible(it) }
+
+            table."$edit"(-delta)
+            assert sheet.beatSize == zoom
+            assert sheet.viewPosition == original
+            assert (5..7).every { sheet.isVisible(it) }
+        }
+
+        then:
+        noExceptionThrown()
+
+        cleanup:
+        YassTable.zoomMode = previousZoomMode
+
+        where:
+        absolutePitch | first | last | edit               | delta
+        true          | 5     | 5    | 'shiftBeat'        | -5
+        true          | 7     | 7    | 'shiftBeat'        | 5
+        true          | 5     | 5    | 'shiftLeftEndian'  | -5
+        true          | 7     | 7    | 'shiftRightEndian' | 5
+        true          | 5     | 6    | 'shiftLeftEndian'  | -2
+        true          | 6     | 7    | 'shiftRightEndian' | 2
+        true          | 6     | 7    | 'shiftBeat'        | 5
+        false         | 5     | 5    | 'shiftBeat'        | -5
+        false         | 7     | 7    | 'shiftRightEndian' | 5
+    }
+
+    def 'dragging beyond the page and back keeps the whole page visible during the drag'() {
+        given:
+        I18.setDefaultLanguage()
+        def previousZoomMode = YassTable.zoomMode
+
+        when:
+        SwingUtilities.invokeAndWait {
+            def sheet = scrollingSheet(absolutePitch)
+            def table = sheet.activeTable
+            sheet.addPropertyChangeListener('relLeft', { table.shiftLeftEndian(it.newValue as int) })
+            sheet.addPropertyChangeListener('relRight', { table.shiftRightEndian(it.newValue as int) })
+            def original = sheet.viewPosition
+            def zoom = sheet.beatSize
+            int row = left ? 5 : 7
+            def note = sheet.rect[row]
+            def handle = left ? note.minX + 3 : note.maxX - 3
+            int x = (int) (resize ? handle : note.centerX) - (int) original.x
+            int y = (int) note.centerY
+            def mouse = { int id, int offset ->
+                sheet.lastDragTime = -1L
+                sheet.dispatchEvent(new MouseEvent(sheet, id, 0,
+                        id == MouseEvent.MOUSE_RELEASED ? 0 : MouseEvent.BUTTON1_DOWN_MASK,
+                        (int) sheet.viewPosition.x + x + offset, y, 1, false, MouseEvent.BUTTON1))
+            }
+            mouse(MouseEvent.MOUSE_PRESSED, 0)
+            2.times {
+                mouse(MouseEvent.MOUSE_DRAGGED, (int) zoom * (left ? -6 : 6))
+                assert sheet.beatSize < zoom
+                assert (5..7).every { sheet.isVisible(it) }
+                assert table.getRowAt(row).lengthInt == (resize ? 12 : 6)
+                assert left ? note.minX == sheet.beatToTimeline(26) + 1 : note.maxX == sheet.beatToTimeline(60) - 1
+            }
+            mouse(MouseEvent.MOUSE_DRAGGED, 0)
+            assert sheet.beatSize == zoom
+            assert sheet.viewPosition == original
+            // No timing change remains to enter in the undo history.
+            table.setPreventUndo(false)
+            mouse(MouseEvent.MOUSE_RELEASED, 0)
+            assert table.getRowAt(row).beatInt == (left ? 32 : 48)
+            assert table.getRowAt(row).lengthInt == 6
+        }
+
+        then:
+        noExceptionThrown()
+
+        cleanup:
+        YassTable.zoomMode = previousZoomMode
+
+        where:
+        absolutePitch | resize | left
+        true          | false  | false
+        true          | true   | false
+        true          | false  | true
+        true          | true   | true
+        false         | false  | false
+        false         | true   | false
+        false         | false  | true
+        false         | true   | true
+    }
+
+    def 'editing inside a manually zoomed timeline preserves the chosen window'() {
+        given:
+        I18.setDefaultLanguage()
+        def previousZoomMode = YassTable.zoomMode
+
+        when:
+        SwingUtilities.invokeAndWait {
+            def sheet = scrollingSheet(true)
+            sheet.setVisibleWindowMs(2500, 9000)
+            def original = sheet.viewPosition
+            def zoom = sheet.beatSize
+            sheet.activeTable.shiftBeat(1)
+            assert sheet.viewPosition == original
+            assert sheet.beatSize == zoom
+        }
+
+        then:
+        noExceptionThrown()
+
+        cleanup:
+        YassTable.zoomMode = previousZoomMode
+    }
+
     def 'clicking or holding a scroll arrow preserves the view after release'() {
         given:
         I18.setDefaultLanguage()
