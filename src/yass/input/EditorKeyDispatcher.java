@@ -12,6 +12,10 @@ import java.util.logging.Logger;
 
 public class EditorKeyDispatcher implements KeyEventDispatcher {
     private static final Logger LOGGER = Logger.getLogger(Logger.GLOBAL_LOGGER_NAME);
+    private static final Set<KeyStroke> LYRICS_CARET_SHORTCUTS = Set.of(
+            KeyStroke.getKeyStroke(KeyEvent.VK_V, KeyEvent.CTRL_DOWN_MASK),
+            KeyStroke.getKeyStroke(KeyEvent.VK_SPACE, KeyEvent.CTRL_DOWN_MASK),
+            KeyStroke.getKeyStroke(KeyEvent.VK_MINUS, KeyEvent.CTRL_DOWN_MASK));
     private final Supplier<Boolean> editorActive;
     private final Supplier<EditorInputContext> contextSupplier;
     private final EditorKeyBindingRegistry registry;
@@ -150,9 +154,8 @@ public class EditorKeyDispatcher implements KeyEventDispatcher {
         if (!context.isTypingContext()) {
             return false;
         }
-        // Let the lyrics pane paste at its caret before the timeline can replace whole notes.
-        if (context.focusArea() == FocusArea.LYRICS_EDIT
-                && stroke.equals(KeyStroke.getKeyStroke(KeyEvent.VK_V, KeyEvent.CTRL_DOWN_MASK))) {
+        // Let the lyrics caret handle paste and literal characters before timeline shortcuts.
+        if (context.focusArea() == FocusArea.LYRICS_EDIT && LYRICS_CARET_SHORTCUTS.contains(stroke)) {
             return true;
         }
         if (isAltGraphDeadKeyStroke(stroke)) {

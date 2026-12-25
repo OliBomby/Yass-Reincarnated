@@ -13,6 +13,9 @@ notes and their timing.
 
 - In lyrics editing mode (`F4`), `Ctrl+V` pastes text at the caret, preserving
   the surrounding lyrics. The editor and timeline show the same updated text.
+- While typing lyrics, `Ctrl+Space` inserts a literal space and `Ctrl+Minus`
+  inserts a literal minus within the current syllable. The Lyrics menu shows
+  these shortcuts beside Insert Space and Insert Minus.
 - Pressing `-` inside a syllable splits its text at the
   caret and shifts subsequent lyrics one note right. It does not insert `~`
   before the whole syllable.
@@ -38,6 +41,10 @@ notes and their timing.
 
 - Paste `∞` at `One|`. The lyrics editor and the corresponding timeline note
   both show `One∞`. The caret follows the pasted symbol.
+- At `so|u`, press `Ctrl+Space` or `Ctrl+Minus`. The same note now contains
+  `so u` or `so-u`. Later lyrics stay in place, playback stays stopped, and
+  BPM stays unchanged. On the timeline the shortcuts still play the selection
+  with instrument and audio or decrease BPM by 0.1, respectively.
 - With `sou` followed by a `~` continuation, press `-` at `so|u`.
   The existing notes contain `so` and `u`, with later lyrics shifted right.
   Repeat with both spacing conventions, including after a word boundary.

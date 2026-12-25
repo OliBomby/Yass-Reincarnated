@@ -6,6 +6,8 @@ import yass.autocorrect.YassAutoCorrect
 import javax.swing.JPanel
 import javax.swing.JButton
 import javax.swing.JComponent
+import javax.swing.JMenuItem
+import javax.swing.KeyStroke
 import javax.swing.JScrollPane
 import javax.swing.JTextPane
 import javax.swing.JViewport
@@ -624,6 +626,69 @@ class YassLyricsSpec extends Specification {
         true    | true
         false   | false
         false   | true
+    }
+
+    def 'Lyrics menu shortcut #label inserts a literal character within the current note'() {
+        given:
+        I18.setDefaultLanguage()
+        def props = Stub(YassProperties) {
+            getBooleanProperty('use-sample') >> true
+        }
+        def previousFocusManager = KeyboardFocusManager.currentKeyboardFocusManager
+        YassActions actions
+        YassLyrics lyrics
+
+        when:
+        SwingUtilities.invokeAndWait {
+            def model = new YassTableModel()
+            model.addRow(new YassRow(':', '0', '5', '10', 'sou'))
+            model.addRow(new YassRow(':', '6', '5', '10', 've'))
+            model.addRow(new YassRow('E', '', '', '', ''))
+            def table = new YassTable(model, props)
+            table.setModel(model)
+            lyrics = new YassLyrics(props)
+            lyrics.setAutoCorrect(Stub(YassAutoCorrect))
+            lyrics.setTable(table)
+            def area = (lyrics.components.find { it instanceof JScrollPane } as JScrollPane)
+                    .viewport.view as JTextPane
+            KeyboardFocusManager.setCurrentKeyboardFocusManager(new DefaultKeyboardFocusManager() {
+                @Override
+                Component getFocusOwner() { area }
+            })
+            actions = new YassActions(new YassSheet(), Stub(YassPlayer, constructorArgs: [null, props]), lyrics)
+            actions.setTable(table)
+            actions.@prop = props
+            actions.@currentView = YassActions.VIEW_EDIT
+            def menu = actions.createEditMenu().components.find { it.text == I18.get('edit_lyrics') }
+            def item = menu.menuComponents.find { it instanceof JMenuItem && it.text == I18.get(label) }
+            assert item.accelerator == KeyStroke.getKeyStroke(keyCode, KeyEvent.CTRL_DOWN_MASK)
+
+            lyrics.editLyrics()
+            area.caretPosition = 2
+            def press = new KeyEvent(area, KeyEvent.KEY_PRESSED, 0, KeyEvent.CTRL_DOWN_MASK,
+                    keyCode, KeyEvent.CHAR_UNDEFINED)
+            assert !actions.editorKeyDispatcher.dispatchKeyEvent(press)
+            area.keyListeners.each { it.keyPressed(press) }
+            assert press.consumed
+            assert area.caretPosition == 3
+            assert area.text == 'so' + marker + 'u-ve'
+            assert table.noteRows*.text == [expected, 've']
+        }
+
+        then:
+        noExceptionThrown()
+
+        cleanup:
+        SwingUtilities.invokeAndWait { lyrics?.finishEditing() }
+        if (actions != null) {
+            KeyboardFocusManager.currentKeyboardFocusManager.removeKeyEventDispatcher(actions.editorKeyDispatcher)
+        }
+        KeyboardFocusManager.setCurrentKeyboardFocusManager(previousFocusManager)
+
+        where:
+        label        | keyCode           | marker         || expected
+        'edit_space' | KeyEvent.VK_SPACE | YassRow.SPACE  || 'so' + YassRow.SPACE + 'u'
+        'edit_minus' | KeyEvent.VK_MINUS | YassRow.HYPHEN || 'so-u'
     }
 
     def 'splitting lyrics at the caret preserves the spacing convention'() {

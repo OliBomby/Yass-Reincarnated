@@ -109,6 +109,8 @@ Spaces). Both are listed below.
 | Action | Shortcut |
 | --- | --- |
 | Edit lyrics | `F4` (also `F2`) |
+| Insert a literal space while typing lyrics | `Ctrl-Space` |
+| Insert a literal minus while typing lyrics | `Ctrl-Minus` |
 | Roll lyrics right / left | `R` / `Shift-R` |
 | Mark as golden | `G` |
 | Mark as freestyle | `F` |

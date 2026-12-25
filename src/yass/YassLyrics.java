@@ -543,6 +543,11 @@ public class YassLyrics extends JPanel implements TabChangeListener, YassSheetLi
                         e.consume();
                         return;
                     }
+                    if (e.getModifiersEx() == InputEvent.CTRL_DOWN_MASK) {
+                        e.consume();
+                        enter(String.valueOf(key == ' ' ? YassRow.SPACE : YassRow.HYPHEN));
+                        return;
+                    }
                     String txt = lyricsArea.getText();
                     int txtlen = txt.length();
                     int dot = lyricsArea.getCaret().getDot();

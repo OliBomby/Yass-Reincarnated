@@ -7550,8 +7550,8 @@ public class YassActions implements DropTargetListener {
         menu.add(togglePreview);
         menu.add(setMedleyStartEnd);
         menu.addSeparator();
-        menu.add(minus);
-        menu.add(space);
+        menu.add(lyricsInsertionItem(minus, KeyEvent.VK_MINUS));
+        menu.add(lyricsInsertionItem(space, KeyEvent.VK_SPACE));
         menu.addSeparator();
 
         menu.add(reHyphenate);
@@ -7597,6 +7597,18 @@ public class YassActions implements DropTargetListener {
         menu.add(showOnlineHelp);
         menu.add(showAbout);
         return menuBar;
+    }
+
+    private static JMenuItem lyricsInsertionItem(Action action, int keyCode) {
+        // Show the shortcut without registering a second window-wide playback or BPM binding.
+        JMenuItem item = new JMenuItem(action) {
+            @Override
+            protected boolean processKeyBinding(KeyStroke stroke, KeyEvent event, int condition, boolean pressed) {
+                return condition != WHEN_IN_FOCUSED_WINDOW && super.processKeyBinding(stroke, event, condition, pressed);
+            }
+        };
+        item.setAccelerator(KeyStroke.getKeyStroke(keyCode, InputEvent.CTRL_DOWN_MASK));
+        return item;
     }
 
     public JMenuBar createLibraryMenu() {

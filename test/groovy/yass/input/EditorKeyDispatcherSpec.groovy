@@ -342,30 +342,36 @@ class EditorKeyDispatcherSpec extends Specification {
         commandCalls == ['deadTilde']
     }
 
-    def 'Ctrl+V goes to the text caret only while editing lyrics'() {
+    def 'lyrics caret shortcuts override #command only while editing lyrics'() {
         given:
         def focusOwner = new JTextPane()
         KeyboardFocusManager.setCurrentKeyboardFocusManager(new StubKeyboardFocusManager(focusOwner))
         def registry = new EditorKeyBindingRegistry()
         def calls = []
-        registry.bind(KeyStroke.getKeyStroke(KeyEvent.VK_V, KeyEvent.CTRL_DOWN_MASK),
-                new SimpleEditorCommand('pasteRows', { true }, { calls << it.focusArea() }))
+        registry.bind(KeyStroke.getKeyStroke(keyCode, KeyEvent.CTRL_DOWN_MASK),
+                new SimpleEditorCommand(command, { true }, { calls << it.focusArea() }))
         def dispatcher = new EditorKeyDispatcher({ true }, {
             new EditorInputContext(focusArea, focusArea == FocusArea.LYRICS_EDIT, false, false, false, false, true, false)
         }, registry, new KeySequenceTracker(500), { true })
         def event = new KeyEvent(focusOwner, KeyEvent.KEY_PRESSED, 0, KeyEvent.CTRL_DOWN_MASK,
-                KeyEvent.VK_V, KeyEvent.CHAR_UNDEFINED)
+                keyCode, KeyEvent.CHAR_UNDEFINED)
 
         expect:
-        dispatcher.dispatchKeyEvent(event) == pasteRows
-        event.consumed == pasteRows
-        calls == (pasteRows ? [focusArea] : [])
+        dispatcher.dispatchKeyEvent(event) == dispatched
+        event.consumed == dispatched
+        calls == (dispatched ? [focusArea] : [])
 
         where:
-        focusArea             || pasteRows
-        FocusArea.LYRICS_EDIT || false
-        FocusArea.LYRICS_VIEW || true
-        FocusArea.SHEET       || true
+        focusArea             | keyCode           | command                      || dispatched
+        FocusArea.LYRICS_EDIT | KeyEvent.VK_V     | 'pasteRows'                  || false
+        FocusArea.LYRICS_VIEW | KeyEvent.VK_V     | 'pasteRows'                  || true
+        FocusArea.SHEET       | KeyEvent.VK_V     | 'pasteRows'                  || true
+        FocusArea.LYRICS_EDIT | KeyEvent.VK_SPACE | 'playSelectionWithMIDIAudio' || false
+        FocusArea.LYRICS_VIEW | KeyEvent.VK_SPACE | 'playSelectionWithMIDIAudio' || true
+        FocusArea.SHEET       | KeyEvent.VK_SPACE | 'playSelectionWithMIDIAudio' || true
+        FocusArea.LYRICS_EDIT | KeyEvent.VK_MINUS | 'decBpm'                     || false
+        FocusArea.LYRICS_VIEW | KeyEvent.VK_MINUS | 'decBpm'                     || true
+        FocusArea.SHEET       | KeyEvent.VK_MINUS | 'decBpm'                     || true
     }
 
     def 'does not dispatch AltGr dead tilde while typing lyrics'() {
