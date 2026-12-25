@@ -203,6 +203,21 @@ jobs:
       contents: write
 
     steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: refs/tags/${{ env.RELEASE_TAG }}
+          sparse-checkout: docs
+          persist-credentials: false
+
+      - name: Find release notes for this tag
+        id: notes
+        run: |
+          version="${RELEASE_TAG#v}"
+          notes="docs/${version//./_}_Release_Notes.md"
+          if [[ -f "$notes" ]]; then
+            echo "path=$notes" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Download release artifacts
         uses: actions/download-artifact@v4
         with:
@@ -215,6 +230,7 @@ jobs:
         with:
           draft: ${{ inputs.draft || false }}
           tag_name: ${{ env.RELEASE_TAG }}
+          body_path: ${{ steps.notes.outputs.path }}
           fail_on_unmatched_files: true
           files: |
             release-artifacts/yass-reincarnated-macos-x64.dmg

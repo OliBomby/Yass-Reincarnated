@@ -18,7 +18,7 @@ This site is the structured companion to the project wiki. It is meant to make t
 - [External Tools](tools/overview.md)
 - [Keyboard Shortcuts](editor/keyboard-shortcuts.md)
 - [Wizard Overview](wizard/overview.md)
-- [2026.7 Release Notes](2026_7_Release_Notes.md)
+- [2026.13 Release Notes](2026_13_Release_Notes.md)
 
 ## Tutorial Videos
 
@@ -118,7 +118,7 @@ See:
 - [GitHub Repository](https://github.com/OliBomby/Yass-Reincarnated)
 - [Upstream GitHub Wiki](https://github.com/DoubleDee73/Yass-Reloaded/wiki)
 - [Releases](https://github.com/OliBomby/Yass-Reincarnated/releases)
-- [Latest GitHub Pages Release Notes](2026_7_Release_Notes.md)
+- [Latest GitHub Pages Release Notes](2026_13_Release_Notes.md)
 - [Original Yass Website](https://yass-along.com/)
 
 ## What This Documentation Covers

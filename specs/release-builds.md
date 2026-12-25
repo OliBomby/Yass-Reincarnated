@@ -25,6 +25,8 @@ builds or rebuilding installers on ordinary branch pushes.
 - After all platform builds succeed, their downloads are attached to the GitHub
   Release for that tag. Tag-triggered builds publish the release; manual runs
   can choose whether to publish it or keep it as a draft.
+- When the tagged version includes release notes, the GitHub Release shows
+  the same changelog as the documentation.
 - A failed platform build prevents release publication for that run.
 
 ## Acceptance Scenarios
