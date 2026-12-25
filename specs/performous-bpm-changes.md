@@ -35,8 +35,21 @@ the notes, the audio and the beat grid when reopening a file.
   Users can edit the beat and BPM directly, or remove a selected change.
   Timestamps update as the user edits. Duplicate positions and invalid
   values prevent applying the draft. Cancel leaves the song unchanged.
-- Applying changes keeps note positions and lengths in beats. Undo and redo
-  restore tempo edits. Removing the last change restores fixed-tempo timing.
+- The BPM changes dialog opens with both timing options checked. Turning
+  both off keeps note positions and lengths in beats when applying changes.
+  Cancel discards the preview. Undo and redo restore the tempo and affected
+  notes and page breaks together. Removing the last change restores
+  fixed-tempo timing.
+- **Keep later sections in sync** keeps later tempo changes, notes and page
+  breaks at their original audio times when inserting or editing a tempo.
+  The dialog previews the new beats and the nearest BPM that fits a whole
+  number of grid beats before the next change. The entered values remain
+  editable. With no following change, the requested BPM applies directly.
+  If the new positions cannot fit the grid, Apply is unavailable.
+- **Snap notes to original times** places note starts and ends in edited
+  sections on the beats closest to their original audio times, keeping
+  notes at least one grid beat long. Without snapping, notes follow the
+  beats of the edited section, within its new bounds.
 - The ruler marks tempo changes. Equal spans of audio occupy equal widths.
   The grid, note edges, page breaks, overview, playhead and playback agree
   across tempo boundaries. The ruler tooltip and status strip show local BPM.
@@ -56,6 +69,11 @@ the notes, the audio and the beat grid when reopening a file.
   shown by the ruler.
 - Add a change, edit its BPM, then cancel. No change is saved. Apply the
   same edit and undo it to return to the original grid.
+- At 120 BPM with a change at beat 24, insert 151 BPM at beat 8 with
+  both options enabled. The preview shows 150 BPM and moves the next
+  change to beat 28, still two seconds after beat 8. A note from beats
+  11 to 15 snaps to beats 12 to 17. A note starting at beat 24 moves
+  to beat 28 and keeps its original start and end times after reopening.
 - In a duet with the same header, give P1 `B 8 240` and P2 `B 8 60`.
   P1's beat 16 and P2's beat 10 line up at 1750 ms. Switch tracks there.
   The playhead stays still and the editor shows the new beat. Edit only P2,

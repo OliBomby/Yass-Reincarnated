@@ -9952,10 +9952,14 @@ public class YassTable extends JTable {
     }
 
     public void setBpmChanges(Map<Integer, Double> changes) {
-        if (tempoMap.changes().equals(changes)) return;
-        TempoMap updated = new TempoMap(bpm, changes);
+        applyTempoEdit(new TempoEdit(tempoMap, bpm, new TempoMap(bpm, changes), false), false);
+    }
+
+    void applyTempoEdit(TempoEdit edit, boolean snap) {
+        if (tempoMap.changes().equals(edit.result().changes())) return;
         updateUndoSelection();
-        tempoMap = updated;
+        for (YassRow row : tm.getData()) edit.retime(row, snap);
+        tempoMap = edit.result();
         tm.fireTableRowsUpdated(0, Math.max(0, tm.getRowCount() - 1));
     }
 

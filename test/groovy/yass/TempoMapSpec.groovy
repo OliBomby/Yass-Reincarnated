@@ -162,6 +162,7 @@ class TempoMapSpec extends Specification {
         when:
         SwingUtilities.invokeAndWait {
             def editor = new TempoEditor(table, 12)
+            editor.keepLater.selected = false
             assert editor.grid.getValueAt(1, 2) == '0:01.750'
             assert !editor.grid.isCellEditable(1, 2)
             editor.grid.setValueAt('120', 0, 1)
@@ -175,6 +176,138 @@ class TempoMapSpec extends Specification {
         }
         then:
         table.tempoMap.changes() == [8:240d, 16:60d]
+    }
+
+    def 'fitting a middle section previews the applied grid and keeps later audio times through undo and save'() {
+        given:
+        def table = song('B 8 120\nB 24 60\nB 32 180\n: 2 3 0 before\n: 11 4 0 middle\n: 22 4 0 across\n- 27 29\n: 30 4 0 later')
+        table.resetUndo()
+        table.addUndo()
+        def before = table.plainText
+        def notes = { table.modelData.findAll { it.note }.collect { [it.beatInt, it.lengthInt] } }
+        def file = new File(folder, 'fitted.txt')
+
+        when:
+        SwingUtilities.invokeAndWait {
+            def editor = new TempoEditor(table, 11)
+            assert editor.keepLater.selected
+            assert editor.snapNotes.selected
+            assert editor.grid.columnCount == 5
+            assert editor.grid.editCellAt(0, 1)
+            editor.grid.editorComponent.text = '151'
+            assert editor.grid.getValueAt(0, 4) == '150'
+            assert editor.grid.getValueAt(1, 3) == '28'
+            assert editor.grid.getValueAt(1, 2) == '0:03.250'
+            assert !editor.grid.isCellEditable(0, 4)
+            assert table.plainText == before
+            editor.grid.cellEditor.stopCellEditing()
+            editor.keepLater.doClick()
+            assert editor.grid.columnCount == 3
+            assert editor.grid.getValueAt(0, 1) == '151'
+            editor.keepLater.doClick()
+            assert editor.applyChanges()
+        }
+
+        then:
+        table.tempoMap.changes() == [8:150d, 28:60d, 36:180d]
+        notes() == [[2, 3], [12, 5], [26, 4], [34, 4]]
+        table.modelData.find { it.pageBreak }.with { beatInt == 31 && secondBeatInt == 33 }
+        table.beatToMs(28) == 3250
+        table.beatToMs(34) == 4750
+        table.beatToMs(36) == 5250
+
+        when:
+        def after = table.plainText
+        table.undoRows()
+        then:
+        table.plainText == before
+        when:
+        table.redoRows()
+        then:
+        table.plainText == after
+        when:
+        def saved = table.writeSongFile(file.path)
+        def reopened = new YassTable()
+        reopened.init(table.properties)
+        then:
+        saved.written() && saved.verificationIssue() == null
+        reopened.loadFile(file.path)
+        reopened.tempoMap.changes() == table.tempoMap.changes()
+        reopened.modelData.findAll { it.note }.last().beatInt == 34
+        reopened.beatToMs(34) == 4750
+    }
+
+    def 'inserting a change can keep later sections fixed while notes in the new section follow beats'() {
+        given:
+        def table = song('B 24 60\n: 12 4 0 middle\n: 24 4 0 later')
+        when:
+        SwingUtilities.invokeAndWait {
+            def editor = new TempoEditor(table, 8)
+            editor.snapNotes.selected = false
+            editor.rows.insertRow(0, ['8', '180', ''] as Object[])
+            assert editor.applyChanges()
+        }
+        then:
+        table.tempoMap.changes() == [8:180d, 32:60d]
+        table.firstNote.beatInt == 12
+        table.firstNote.lengthInt == 4
+        table.modelData.findAll { it.note }.last().beatInt == 32
+        table.beatToMs(32) == 3250
+    }
+
+    def 'snapping alone affects edited sections only and keeps short notes playable'() {
+        given:
+        def table = song('B 8 120\nB 24 60\n: 12 1 0 short\n: 15 5 0 middle\n: 21 3 0 edge\n: 24 4 0 later')
+        when:
+        SwingUtilities.invokeAndWait {
+            def editor = new TempoEditor(table, 8)
+            editor.keepLater.selected = false
+            editor.grid.setValueAt('48', 0, 1)
+            assert editor.applyChanges()
+        }
+        then:
+        table.tempoMap.changes() == [8:48d, 24:60d]
+        table.modelData.findAll { it.note }.collect { [it.beatInt, it.lengthInt] } ==
+                [[10, 1], [11, 2], [13, 1], [24, 4]]
+    }
+
+    def 'multiple fitted edits use the original grid and the final section accepts its requested BPM'() {
+        given:
+        def table = song('B 0 120\nB 8 120\nB 16 120\n: 6 6 0 across\n: 18 2 0 end')
+        when:
+        SwingUtilities.invokeAndWait {
+            def editor = new TempoEditor(table, 8)
+            editor.grid.setValueAt('9000000', 0, 1)
+            assert !editor.applyChanges()
+            editor.grid.setValueAt('60', 0, 1)
+            editor.grid.setValueAt('181', 1, 1)
+            editor.grid.setValueAt('150.5', 2, 1)
+            assert editor.applyChanges()
+        }
+        then:
+        table.tempoMap.changes() == [0:60d, 4:180d, 16:150.5d]
+        table.firstNote.beatInt == 3
+        table.firstNote.lengthInt == 7
+        table.modelData.findAll { it.note }.last().with { beatInt == 19 && lengthInt == 2 }
+    }
+
+    def 'fitting a slower tempo preserves fractional timing and affects only the edited singer'() {
+        given:
+        def tracks = song('P1\nB 8 127.5\nB 19 90.5\n: 12 6 0 middle\n: 19 2 0 later\nP2\n: 19 2 0 other').splitTable()
+        def oldTime = tracks[0].beatToMs(19)
+        def other = tracks[1].plainText
+        when:
+        SwingUtilities.invokeAndWait {
+            def editor = new TempoEditor(tracks[0], 8)
+            editor.grid.setValueAt('90', 0, 1)
+            assert editor.grid.getValueAt(0, 4) == '92.727273'
+            assert editor.applyChanges()
+        }
+        then:
+        tracks[0].tempoMap.changes() == [8:(127.5d * 8 / 11), 16:90.5d]
+        Math.abs(tracks[0].beatToMs(16) - oldTime) < 1e-8
+        tracks[0].modelData.findAll { it.note }.collect { [it.beatInt, it.lengthInt] } == [[11, 4], [16, 2]]
+        tracks[1].plainText == other
     }
 
     def 'duet player sections can use identical tempo maps'() {
@@ -239,6 +372,8 @@ class TempoMapSpec extends Specification {
         when:
         SwingUtilities.invokeAndWait {
             def editor = new TempoEditor(active, 12)
+            editor.keepLater.selected = false
+            editor.snapNotes.selected = false
             assert editor.dialogTitle().contains('P2') && editor.dialogTitle().contains('Bob')
             assert editor.grid.getValueAt(0, 1) == '240'
             editor.grid.setValueAt('60', 0, 1)
