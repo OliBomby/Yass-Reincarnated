@@ -967,6 +967,25 @@ class YassTableSpec extends Specification {
         table.getRowAt(1).toString() == ': 12 4 0  firstword '
     }
 
+    def 'song info can read both duet parts without editor preferences'() {
+        given:
+        I18.setDefaultLanguage()
+        def songFile = new File(songFolder, 'Duet.txt')
+        songFile.text = "#TITLE:Duet\n#ARTIST:Artist\n#BPM:120\n$first\n: 0 4 0 one\n- 8\n$second\n: 12 4 0 two\nE"
+        def table = new YassTable()
+
+        expect:
+        table.loadFile(songFile.path)
+        table.modelData.findAll { it.isP() }*.playerNumber() == [1, 2]
+        table.noteCount == 2
+        table.pages.size() == 2
+
+        where:
+        first | second
+        'P1'  | 'P2'
+        'P 1' | 'P 2'
+    }
+
     def 'save verification ignores page break padding and reports changed song data'() {
         given:
         I18.setDefaultLanguage()

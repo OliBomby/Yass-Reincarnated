@@ -2865,7 +2865,7 @@ public class YassTable extends JTable {
                 if (Integer.parseInt(pnum) < 0) throw new NumberFormatException(pnum);
                 relativePageBreak = 0;
 
-                if (prop.isLegacyDuet()) {
+                if (prop != null && prop.isLegacyDuet()) {
                     tm.addRow("P", pnum, "", "", "", "");
                 } else {
                     tm.addRow("P" + pnum, "", "", "", "", "");

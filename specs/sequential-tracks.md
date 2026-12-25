@@ -17,6 +17,7 @@ each track's name, words and timing intact.
 - Each track has a matching name header such as `#P3:Kasane Teto`.
   Numbers can have multiple digits. Two tracks can share a name.
   An empty name leaves the track identifiable by number.
+- Song info in the library includes notes and lyrics from all tracks.
 - Creating a multitrack song keeps the original solo as P1. Additional
   tracks start empty, as do tracks added to an existing song.
 - Both dialogs open with **Copy notes** unchecked. Checking it copies
@@ -60,3 +61,5 @@ each track's name, words and timing intact.
   song and confirm each part appears under the new number.
 - Open a duet using spaced player markers and `#DUETSINGERP1` and
   `#DUETSINGERP2` names. Both parts remain available for editing.
+- Select a duet in the library with one note per singer on separate lines.
+  Song info counts two notes and shows both lines of lyrics.
