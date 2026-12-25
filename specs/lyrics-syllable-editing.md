@@ -6,7 +6,7 @@ Implemented in Yass Reincarnated.
 
 ## Purpose
 
-Let authors paste, split, and join lyric text at the caret while retaining the existing
+Let authors paste, split, join, and roll lyrics while retaining the existing
 notes and their timing.
 
 ## Functional Requirements
@@ -29,6 +29,12 @@ notes and their timing.
   note and rolls later lyrics one note left, preserving timed notes.
 - Delete before a word space or Backspace after it joins the neighboring text
   without introducing a hyphen.
+- Rolling a syllable right on the timeline (`R`) preserves the word boundary
+  before it. The inserted `~` keeps syllables of the same word together and
+  retains a space before a separate word.
+- Rolling left (`Shift+R`) on a `~` removes that continuation and preserves
+  the spacing before the next syllable, even when it is on the last note
+  or the preceding note is another `~`.
 - These actions support spaces after words and legacy spaces before words,
   including word boundaries, line boundaries, and the start of a song.
 - A required [spacing confirmation](lyrics-edit-spacing.md) appears only once
@@ -57,6 +63,13 @@ notes and their timing.
   division and Redo removes it again.
 - Press Delete at `ru| les` or Backspace at `ru |les`. The text becomes
   `rules` without a replacement hyphen, under either spacing convention.
+- Select `na` in `min-na` on the timeline and press `R`. The three notes
+  contain `min`, `~`, and `na`, with no space before `na`. Starting with
+  `min na` instead keeps the space before `na`.
+- With `na` on the last note, roll left on the `~` in `min-~ na`. The
+  lyrics become `min na-~`. Starting with `min-~-na` gives `min-na-~`.
+- Roll left on the second `~` in `min-~-~ na go`. The result is
+  `min-~ na go-~`, with `na` on its own note.
 - Press `-` at `r|u` with a following `~`. If spacing conversion is
   required, accept its single prompt. Existing notes now contain `r` and `u`;
   no timed note or extra `~` is added. One Undo restores the original state.

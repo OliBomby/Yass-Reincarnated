@@ -514,6 +514,29 @@ class YassTableSpec extends Specification {
         yassTable.isSongWithTrailingSpaces()
     }
 
+    def 'timeline roll right preserves the word boundary before the selected syllable'() {
+        given:
+        YassTable table = tableForGoldenSuggestions([
+                note(':', 0, 4, 10, first),
+                note(':', 4, 4, 10, 'na '),
+                note(':', 8, 4, 10, following),
+                note(':', 12, 4, 10, '~ ')
+        ])
+        table.setRowSelectionInterval(1, 1)
+
+        when:
+        table.rollRight()
+
+        then:
+        noteTexts(table) == expected
+        table.getText() == lyrics
+
+        where:
+        first  | following || expected                     | lyrics
+        'min'  | 'go '     || ['min', '~', 'na ', 'go ']   | 'min-~-na go'
+        'min ' | 'go'      || ['min', '~ ', 'na ', 'go ']  | 'min-~ na go'
+    }
+
     def 'rollRight applied to a song with leading spaces ending with ~. Legacy spacing'() {
         given:
         YassTableModel ytm = new YassTableModel()
@@ -872,6 +895,28 @@ class YassTableSpec extends Specification {
     }
 
     // ----------
+
+    def 'rolling left on a continuation preserves word spacing at the song end and after another continuation'() {
+        given:
+        def table = tableForGoldenSuggestions(lyrics.withIndex().collect { text, i ->
+            note(':', i * 4, 4, 10, text)
+        })
+        table.setRowSelectionInterval(selected, selected)
+
+        when:
+        table.rollLeft()
+
+        then:
+        noteTexts(table) == expected
+
+        where:
+        lyrics                             | selected || expected
+        ['min', '~ ', 'na ']               | 1        || ['min ', 'na', '~ ']
+        ['min', '~', 'na ']                | 1        || ['min', 'na', '~ ']
+        ['min', '~', '~ ', 'na ', 'go ']   | 2        || ['min', '~ ', 'na ', 'go', '~ ']
+        ['min', '~', '~', 'na ', 'go ']    | 2        || ['min', '~', 'na ', 'go', '~ ']
+        ['min', '~', '~ ', 'na ']          | 2        || ['min', '~ ', 'na', '~ ']
+    }
 
     def 'rolling left after a page break preserves a word boundary when the pages are joined'() {
         given:

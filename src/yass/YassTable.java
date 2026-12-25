@@ -8082,21 +8082,23 @@ public class YassTable extends JTable {
     }
 
     private void rollRightWithTrailingSpaces(int row, int rowCount, char splitCode, int pos) {
-        YassRow currentRow = getRowAt(row);
-        String txt = currentRow.getText();
-        String[] init;
-        if (pos > 0 && pos < txt.length()) {
-            // Splitting a syllable with splitCode character (' ' or  '-') and rolling the lyrics to the right after
-            // If the splitCode is '-', a connecting syllable is assumed. ' ' for a new syllable.
-            init = new String[]{txt.substring(0, pos) + (splitCode == ' ' ? YassRow.SPACE : ""), txt.substring(pos)};
+        String shiftedText = getRowAt(row).getText();
+        String replacement = null;
+        if (pos > 0 && pos < shiftedText.length()) {
+            replacement = shiftedText.substring(0, pos) + (splitCode == ' ' ? YassRow.SPACE : "");
+            shiftedText = shiftedText.substring(pos);
         } else {
-            init = new String[]{txt};
-            trimEndSpace(row - 1); // remove trailing space of previous note
+            int previousNote = findPreviousNoteInCurrentPage(row);
+            if (previousNote >= 0) {
+                // Move the existing word boundary onto the inserted continuation.
+                replacement = getRowAt(previousNote).endsWithSpace() ? "~" + YassRow.SPACE : "~";
+                trimEndSpace(previousNote);
+            }
         }
 
         // Going backwards from the bottom up to the current row, thus we are determining the "first" row that is a note
         int i = rowCount - 1;
-        currentRow = getRowAt(i);
+        YassRow currentRow = getRowAt(i);
         YassRow next = currentRow;
         while (i > 0 && !currentRow.isNote()) {
             next = currentRow;
@@ -8105,12 +8107,11 @@ public class YassTable extends JTable {
         if (i < 1) {
             return;
         }
-        txt = currentRow.getText().trim();
+        String txt = currentRow.getText().trim();
         String lastTXT = null;
         if (txt.length() >= 1 && !txt.startsWith("~") && !txt.startsWith("-")) {
             lastTXT = txt;
         }
-        String addSpace;
         YassRow prev;
         while (i > row) {
             prev = getRowAt(--i);
@@ -8119,35 +8120,25 @@ public class YassTable extends JTable {
                 prev = getRowAt(--i);
             }
             if (i >= row) {
-                txt = prev.getText();
                 if (i == row) {
-                    if (init.length == 2) {
-                        prev.setText(init[0]);
-                        txt = init[1];
-                    } else {
-                        addSpace = shouldAddSpace(currentRow, prev, isAtEndOfPage);
-                        prev.setText("~" + addSpace);
-                    }
-                    setRightRollTextToCurrentRow(currentRow, txt, lastTXT, isAtEndOfPage);
-                    // Right-Roll initiated at second to last syllable. Thus, jumping out of the loop now
+                    prev.setText(replacement != null ? replacement
+                            : lineStartContinuation(currentRow, prev, isAtEndOfPage));
+                    setRightRollTextToCurrentRow(currentRow, shiftedText, lastTXT, isAtEndOfPage);
                     break;
                 }
-                setRightRollTextToCurrentRow(currentRow, txt, lastTXT, isAtEndOfPage);
-                StringBuilder newTxt = new StringBuilder(txt);
-                if (lastTXT != null) {
-                    lastTXT = null;
-                }
+                setRightRollTextToCurrentRow(currentRow, prev.getText(), lastTXT, isAtEndOfPage);
+                lastTXT = null;
                 next = currentRow;
                 currentRow = prev;
             }
         }
     }
 
-    private String shouldAddSpace(YassRow currentRow, YassRow prev, boolean isEndOfPage) {
+    private String lineStartContinuation(YassRow currentRow, YassRow prev, boolean isEndOfPage) {
         if (currentRow.endsWithSpace() && !prev.isTilde() && (!currentRow.isTilde() || isEndOfPage)) {
-            return String.valueOf(YassRow.SPACE);
+            return "~" + YassRow.SPACE;
         }
-        return StringUtils.EMPTY;
+        return "~";
     }
 
     private void setRightRollTextToCurrentRow(YassRow currentRow, String txt, String lastTXT, boolean isAtEndOfPage) {
@@ -8356,19 +8347,19 @@ public class YassTable extends JTable {
     }
 
     private void rollLeftNew(int n, int i, YassRow currentRow, int lastIndex, String init) {
-        YassRow prev = getRowAt(i - 1);
         YassRow firstRolledNote = currentRow;
-        String pageStartPrefix = "";
-        if (i < lastIndex && prev != null && prev.isPageBreak()
-                && init != null && init.startsWith("~" + YassRow.SPACE)) {
-            YassRow lastNoteBeforeBreak = getRowAt(i - 2);
-            if (lastNoteBeforeBreak != null && lastNoteBeforeBreak.isNote()) {
-                if (!lastNoteBeforeBreak.endsWithSpace()) {
-                    lastNoteBeforeBreak.setText(lastNoteBeforeBreak.getText() + YassRow.SPACE);
+        String firstNotePrefix = "";
+        if (i < lastIndex && init != null && init.startsWith("~" + YassRow.SPACE)) {
+            // Restore the word boundary before shifting, even when the next note is the last.
+            int previousIndex = findPreviousNoteAcrossPages(i);
+            if (previousIndex >= 0) {
+                YassRow previous = getRowAt(previousIndex);
+                if (!previous.endsWithSpace()) {
+                    previous.setText(previous.getText() + YassRow.SPACE);
                 }
-                pageStartPrefix = init.substring(2);
+                firstNotePrefix = init.substring(2);
             } else {
-                pageStartPrefix = init.substring(1);
+                firstNotePrefix = init.substring(1);
             }
             init = null;
         }
@@ -8408,11 +8399,6 @@ public class YassTable extends JTable {
                     if (txt.startsWith("~")) {
                         txt = txt.substring(1);
                     }
-                    if (init.startsWith(
-                            "~" + YassRow.SPACE) && prev != null && prev.isNote() && !prev.isTilde() && !prev.endsWithSpace()) {
-                        prev.setText(prev.getText() + YassRow.SPACE);
-                        init = StringUtils.EMPTY;
-                    }
                     currentRow.setText(init + txt);
                     init = null;
                 } else {
@@ -8422,12 +8408,11 @@ public class YassTable extends JTable {
                     currentRow.setText(txt);
                 }
 
-                prev = currentRow;
                 currentRow = next;
             }
         }
         currentRow = getRowAt(lastIndex);
-        prev = getRowAt(lastIndex - 1);
+        YassRow prev = getRowAt(lastIndex - 1);
         if (currentRow != null && prev != null) {
             String[] textPunctuationPair = splitTextFromPunctuation(prev);
             prev.setText(textPunctuationPair[0]);
@@ -8437,8 +8422,8 @@ public class YassTable extends JTable {
             }
             currentRow.setText(lastTxt);
         }
-        if (!pageStartPrefix.isEmpty()) {
-            firstRolledNote.setText(pageStartPrefix + firstRolledNote.getText());
+        if (!firstNotePrefix.isEmpty()) {
+            firstRolledNote.setText(firstNotePrefix + firstRolledNote.getText());
         }
     }
 
@@ -10179,7 +10164,7 @@ public class YassTable extends JTable {
      * @param row Number of the row of the note to be trimmed.
      */
     private void trimEndSpace(int row) {
-        if (row < 1) {
+        if (row < 0) {
             return;
         }
         YassRow yassRow = getRowAt(row);
