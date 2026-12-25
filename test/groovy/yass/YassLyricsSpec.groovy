@@ -17,6 +17,7 @@ import java.awt.Dimension
 import java.awt.DefaultKeyboardFocusManager
 import java.awt.KeyboardFocusManager
 import java.awt.Toolkit
+import java.awt.datatransfer.StringSelection
 import java.awt.event.FocusEvent
 import java.awt.event.KeyEvent
 import java.awt.event.ActionEvent
@@ -903,6 +904,39 @@ class YassLyricsSpec extends Specification {
         '-'      | true      || ['One ', 'r', 'u', '~ ']
         ' '      | false     || ['One ', 'r ', 'u', '~ ']
         ' '      | true      || ['One ', 'r ', 'u', '~ ']
+    }
+
+    def 'pasting a symbol at the lyric caret keeps the editor and timeline in sync'() {
+        given:
+        I18.setDefaultLanguage()
+        def props = Stub(YassProperties) { isUncommonSpacingAfter() >> true }
+
+        expect:
+        SwingUtilities.invokeAndWait {
+            def model = new YassTableModel()
+            model.addRow(new YassRow(':', '0', '5', '10', 'One' + YassRow.SPACE))
+            model.addRow(new YassRow(':', '6', '5', '12', 'Two' + YassRow.SPACE))
+            model.addRow(new YassRow('E', '', '', '', ''))
+            def table = new YassTable(model, props)
+            table.setModel(model)
+            def lyrics = new YassLyrics(props)
+            lyrics.setAutoCorrect(Stub(YassAutoCorrect))
+            lyrics.setTable(table)
+            lyrics.editLyrics()
+            def area = (lyrics.components.find { it instanceof JScrollPane } as JScrollPane)
+                    .viewport.view as JTextPane
+            area.caretPosition = position
+            assert area.transferHandler.importData(area, new StringSelection('∞'))
+            assert area.text == expected + ' Two'
+            assert area.caretPosition == position + 1
+            assert table.noteRows*.text == [expected + YassRow.SPACE, 'Two' + YassRow.SPACE]
+            lyrics.finishEditing()
+        }
+
+        where:
+        position || expected
+        1        || 'O∞ne'
+        3        || 'One∞'
     }
 
     def 'typed lyric changes have no duplicate undo step'() {

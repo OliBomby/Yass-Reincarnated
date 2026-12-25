@@ -342,6 +342,32 @@ class EditorKeyDispatcherSpec extends Specification {
         commandCalls == ['deadTilde']
     }
 
+    def 'Ctrl+V goes to the text caret only while editing lyrics'() {
+        given:
+        def focusOwner = new JTextPane()
+        KeyboardFocusManager.setCurrentKeyboardFocusManager(new StubKeyboardFocusManager(focusOwner))
+        def registry = new EditorKeyBindingRegistry()
+        def calls = []
+        registry.bind(KeyStroke.getKeyStroke(KeyEvent.VK_V, KeyEvent.CTRL_DOWN_MASK),
+                new SimpleEditorCommand('pasteRows', { true }, { calls << it.focusArea() }))
+        def dispatcher = new EditorKeyDispatcher({ true }, {
+            new EditorInputContext(focusArea, focusArea == FocusArea.LYRICS_EDIT, false, false, false, false, true, false)
+        }, registry, new KeySequenceTracker(500), { true })
+        def event = new KeyEvent(focusOwner, KeyEvent.KEY_PRESSED, 0, KeyEvent.CTRL_DOWN_MASK,
+                KeyEvent.VK_V, KeyEvent.CHAR_UNDEFINED)
+
+        expect:
+        dispatcher.dispatchKeyEvent(event) == pasteRows
+        event.consumed == pasteRows
+        calls == (pasteRows ? [focusArea] : [])
+
+        where:
+        focusArea             || pasteRows
+        FocusArea.LYRICS_EDIT || false
+        FocusArea.LYRICS_VIEW || true
+        FocusArea.SHEET       || true
+    }
+
     def 'does not dispatch AltGr dead tilde while typing lyrics'() {
         given:
         def focusOwner = new JPanel()

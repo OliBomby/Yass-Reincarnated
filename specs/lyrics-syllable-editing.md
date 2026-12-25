@@ -6,12 +6,14 @@ Implemented in Yass Reincarnated.
 
 ## Purpose
 
-Let authors split and join lyric text at the caret while retaining the existing
+Let authors paste, split, and join lyric text at the caret while retaining the existing
 notes and their timing.
 
 ## Functional Requirements
 
-- In lyrics editing mode (`F4`), `-` inside a syllable splits its text at the
+- In lyrics editing mode (`F4`), `Ctrl+V` pastes text at the caret, preserving
+  the surrounding lyrics. The editor and timeline show the same updated text.
+- Pressing `-` inside a syllable splits its text at the
   caret and shifts subsequent lyrics one note right. It does not insert `~`
   before the whole syllable.
 - Space inside a syllable also splits at the caret and shifts following lyrics
@@ -34,6 +36,8 @@ notes and their timing.
 
 ## Acceptance Scenarios
 
+- Paste `∞` at `One|`. The lyrics editor and the corresponding timeline note
+  both show `One∞`. The caret follows the pasted symbol.
 - With `sou` followed by a `~` continuation, press `-` at `so|u`.
   The existing notes contain `so` and `u`, with later lyrics shifted right.
   Repeat with both spacing conventions, including after a word boundary.

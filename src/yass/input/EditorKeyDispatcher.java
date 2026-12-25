@@ -150,6 +150,11 @@ public class EditorKeyDispatcher implements KeyEventDispatcher {
         if (!context.isTypingContext()) {
             return false;
         }
+        // Let the lyrics pane paste at its caret before the timeline can replace whole notes.
+        if (context.focusArea() == FocusArea.LYRICS_EDIT
+                && stroke.equals(KeyStroke.getKeyStroke(KeyEvent.VK_V, KeyEvent.CTRL_DOWN_MASK))) {
+            return true;
+        }
         if (isAltGraphDeadKeyStroke(stroke)) {
             return true;
         }
