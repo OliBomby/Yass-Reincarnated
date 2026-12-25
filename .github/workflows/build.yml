@@ -71,6 +71,7 @@ jobs:
           cache: maven
           
       - name: Verify Java Runtime
+        if: runner.os != 'Windows'
         shell: bash
         run: |
           echo "=== Java ==="
@@ -79,10 +80,18 @@ jobs:
           bash ./mvnw -version
       
       - name: Build with Maven
+        if: runner.os != 'Windows'
         shell: bash
         run: |
           bash ./mvnw -B -ntp clean package -DskipTests \
             -Drevision="${RELEASE_TAG#v}" -Djavafx.platform=${{ matrix.classifier }}
+
+      - name: Build with the Windows Maven Wrapper
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          java -version
+          .\mvnw.cmd -B -ntp -V clean package -DskipTests "-Drevision=$($env:RELEASE_TAG.Substring(1))" "-Djavafx.platform=${{ matrix.classifier }}"
 
       - name: Prepare Package Input
         shell: bash
