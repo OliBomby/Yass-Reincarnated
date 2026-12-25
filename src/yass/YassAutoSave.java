@@ -38,7 +38,7 @@ public class YassAutoSave extends TimerTask {
 
     @Override
     public void run() {
-        if (yassTable.isSaved() || yassTable.isAutosaved() || locked) {
+        if (locked) {
             return;
         }
         locked = true;
@@ -54,12 +54,14 @@ public class YassAutoSave extends TimerTask {
     }
 
     private void saveBackup() {
-        if (yassTable.isSaved() || yassTable.isAutosaved()) {
+        // The timer belongs to the first track, but edits can be on any singer.
+        var tracks = yassTable.getActions().getOpenTables(yassTable);
+        if (!tracks.contains(yassTable) || tracks.stream().allMatch(t -> t.isSaved() || t.isAutosaved())) {
             return;
         }
         List<YassTable> saved = yassTable.getActions().mergeTableAndSave(yassTable, true);
         if (!saved.isEmpty()) {
-            yassTable.setAutosaved(true);
+            saved.forEach(track -> track.setAutosaved(true));
             LOGGER.info(new Date() + ": Performed autosave " + saved.get(0).getDirFilename() + ".bak");
         }
     }

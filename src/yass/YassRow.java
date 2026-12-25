@@ -102,9 +102,13 @@ public class YassRow implements Cloneable, Comparable<Object> {
         sectionChanges = Collections.unmodifiableMap(new TreeMap<>(changes));
     }
 
-    static YassRow player(int mask, boolean legacy, TempoMap tempo) {
-        YassRow marker = legacy ? new YassRow("P", Integer.toString(mask), "", "", "")
-                                : new YassRow("P" + mask, "", "", "", "");
+    int playerNumber() {
+        return Integer.parseInt(s[1].isEmpty() ? s[0].substring(1).trim() : s[1]);
+    }
+
+    static YassRow player(int number, boolean legacy, TempoMap tempo) {
+        YassRow marker = legacy ? new YassRow("P", Integer.toString(number), "", "", "")
+                                : new YassRow("P" + number, "", "", "", "");
         marker.sectionChanges = tempo.changes();
         return marker;
     }
@@ -227,6 +231,14 @@ public class YassRow implements Cloneable, Comparable<Object> {
 
     public static String getValidTags() {
         return validTags;
+    }
+
+    public static int tagPosition(String tag) {
+        if (UltrastarHeaderTag.singerNumber(tag) > 0) {
+            int position = validTags.indexOf(" P1 ");
+            return position < 0 ? validTags.length() : position;
+        }
+        return tag.isEmpty() ? -1 : validTags.indexOf(" " + tag.substring(0, tag.length() - 1) + " ");
     }
 
     public static void setValidTags(String s) {
@@ -616,13 +628,14 @@ public class YassRow implements Cloneable, Comparable<Object> {
             if (tag.length() < 1) {
                 return 1;
             }
-            int tagPos = validTags.indexOf(" " + tag.substring(0, tag.length() - 1) + " ");
+            int tagPos = tagPosition(tag);
             String tag2 = r.getHeaderCommentTag().trim();
             if (tag2.length() < 1) {
                 return -1;
             }
-            int tagPos2 = validTags.indexOf(" " + tag2.substring(0, tag2.length() - 1) + " ");
-            return tagPos < tagPos2 ? -1 : 1;
+            int tagPos2 = tagPosition(tag2);
+            if (tagPos != tagPos2) return Integer.compare(tagPos, tagPos2);
+            return Integer.compare(UltrastarHeaderTag.singerNumber(tag), UltrastarHeaderTag.singerNumber(tag2));
         }
         if (isNoteOrPageBreak() && r.isNoteOrPageBreak()) {
             int beat = getBeatInt();

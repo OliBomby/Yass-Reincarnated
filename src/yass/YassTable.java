@@ -21,7 +21,6 @@ package yass;
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import org.apache.commons.lang3.StringUtils;
-import org.apache.commons.lang3.math.NumberUtils;
 import org.apache.commons.math3.util.Precision;
 import org.mozilla.universalchardet.Constants;
 import unicode.UnicodeReader;
@@ -85,11 +84,8 @@ public class YassTable extends JTable {
     private double bpm = 120, gap = 0, vgap = 0, start = 0, end = -1;
     private final int MAX_UNDO = 2048;
     private final Vector<YassUndoElement> undos = new Vector<>(MAX_UNDO);
-    // [0] = P1, [1] = P2, ...
-    private String[] duetSingerNames = new String[8];
     private int undoPos = -1, redoMax = 0;
     private boolean isRelative = false;
-    private int maxP = 0;
     private Color myColor = null;
     private volatile boolean saved = true;
     private volatile boolean autosaved = true;
@@ -305,12 +301,10 @@ public class YassTable extends JTable {
         start = 0;
         end = -1;
         isRelative = false;
-        maxP = 0;
         encoding = null;
         duetTrack = -1;
         duetTrackCount = -1;
         duetTrackName = null;
-        Arrays.fill(duetSingerNames, null);
         addUndo();
         if (actions != null) actions.updateActions();
     }
@@ -932,35 +926,29 @@ public class YassTable extends JTable {
         return s.equals("yes") || s.equals("true");
     }
 
-    /**
-     * Gets largest P number (singer mask) in file.
-     * Examples:
-     * P 2 ==> 2
-     * P 4 ==> 4
-     * P 8 ==> 8
-     * <p>
-     * To get the actual track number, {@link YassUtils#getBitCount(int)}
-     * Examples:
-     * P 1 ==> 1
-     * P 2 ==> 2
-     * P 4 ==> 3
-     * P 8 ==> 4
-     *
-     * @return
-     */
-    public int getMaxP() {
-        return maxP;
+    // Derive the roster from the rows so edits, copies and undo have one source of truth.
+    // A marker can declare an unnamed player. Sparse IDs must not allocate unused tracks.
+    private NavigableMap<Integer, YassRow> singers() {
+        var singers = new TreeMap<Integer, YassRow>();
+        for (YassRow row : getModelData()) {
+            if (row.isComment()) {
+                int number = singerNumber(row.getHeaderCommentTag());
+                if (number > 0) singers.putIfAbsent(number, row);
+            } else if (row.isP()) {
+                int number = row.playerNumber();
+                if (number > 0) singers.putIfAbsent(number, null);
+            }
+        }
+        return singers;
     }
 
-    /**
-     * Gets number of singers, as determined by largest P number in file.
-     *
-     * @return >= 1
-     */
+    public int getMaxP() {
+        var roster = singers();
+        return roster.isEmpty() ? 0 : roster.lastKey();
+    }
+
     public int getPlayerCount() {
-        if (maxP > 1)
-            return YassUtils.getBitCount(maxP);
-        return 1;
+        return Math.max(1, singers().size());
     }
 
     public String getArtist() {
@@ -1952,7 +1940,6 @@ public class YassTable extends JTable {
             duetTrack = -1;
             duetTrackCount = -1;
             duetTrackName = null;
-            Arrays.fill(duetSingerNames, null);
         }
         getModelData().clear();
         setPreventRelativeToAbsoluteConversion(t.isPreventRelativeToAbsoluteConversion());
@@ -2257,7 +2244,7 @@ public class YassTable extends JTable {
                 }
 
                 outputStream.print(tempoLinesBefore(i, System.lineSeparator()));
-                s = s.replace(YassRow.SPACE, ' ');
+                if (!r.isComment()) s = s.replace(YassRow.SPACE, ' ');
                 if (s.equals("E")) {
                     outputStream.print(s);
                 } else {
@@ -2425,8 +2412,13 @@ public class YassTable extends JTable {
             if (!currentRow.isComment()) {
                 break;
             }
-            UltrastarHeaderTag deprecationTag = UltrastarHeaderTag.getDeprecation(currentRow.getHeaderCommentTag(),
-                                                                                  prop.getUsFormatVersion());
+            String tag = currentRow.getHeaderCommentTag();
+            int number = singerNumber(tag);
+            if (number > 0) {
+                currentRow.setBeat("P" + number + ":");
+                continue;
+            }
+            UltrastarHeaderTag deprecationTag = UltrastarHeaderTag.getDeprecation(tag, prop.getUsFormatVersion());
             if (deprecationTag == null) {
                 toBeRemoved.add(i);
             } else if (!deprecationTag.getTagName().equals(currentRow.getHeaderCommentTag())) {
@@ -2494,11 +2486,10 @@ public class YassTable extends JTable {
                                      sheet.getAbsolutePitchWindowStart(),
                                      sheet.getAbsolutePitchWindowSpan(),
                                      bpm, gap,
-                                     start, end, vgap, isRelative, saved, duetTrack, duetTrackName, duetTrackCount,
-                                     duetSingerNames, tempoMap);
+                                     start, end, vgap, isRelative, saved, duetTrackCount, duetTrackName, tempoMap);
         } else {
             ue = new YassUndoElement(c, getSelectedRows(), new Point(), 0, false, 0, 0, bpm, gap, start, end, vgap, isRelative,
-                                     saved, duetTrack, duetTrackName, duetTrackCount, duetSingerNames, tempoMap);
+                                     saved, duetTrackCount, duetTrackName, tempoMap);
         }
         undos.addElement(ue);
 
@@ -2559,11 +2550,8 @@ public class YassTable extends JTable {
         end = undoElem.end;
         vgap = undoElem.vgap;
         isRelative = undoElem.isRelative;
-        saved = undoElem.isSaved;
-        duetTrack = undoElem.duetTrack;
-        duetTrackCount = undoElem.duetTrackCount;
+        saved = undoElem.isSaved && duetTrackCount == undoElem.duetTrackCount;
         duetTrackName = undoElem.duetTrackName;
-        duetSingerNames = Arrays.copyOf(undoElem.duetSingerNames, undoElem.duetSingerNames.length);
         tm.setData(c);
         tm.fireTableDataChanged();
         preventUndo = oldUndo;
@@ -2614,11 +2602,8 @@ public class YassTable extends JTable {
         end = undoElem.end;
         vgap = undoElem.vgap;
         isRelative = undoElem.isRelative;
-        saved = undoElem.isSaved;
-        duetTrack = undoElem.duetTrack;
-        duetTrackCount = undoElem.duetTrackCount;
+        saved = undoElem.isSaved && duetTrackCount == undoElem.duetTrackCount;
         duetTrackName = undoElem.duetTrackName;
-        duetSingerNames = Arrays.copyOf(undoElem.duetSingerNames, undoElem.duetSingerNames.length);
         tm.setData(c);
         tm.fireTableDataChanged();
         preventUndo = oldUndo;
@@ -2694,10 +2679,9 @@ public class YassTable extends JTable {
                 return false;
             }
         }
-
-        // convert tag-style track number to "P space bitmask" pattern
-        if (s.equals("#P1") || s.equals("#P2") || s.equals("#P1:") || s.equals("#P2:")) {
-            s = "P " + s.charAt(2);
+        // A bare #Pn is a legacy section marker. #Pn: is an unnamed singer header.
+        if (s.startsWith("#P") && singerNumber(s.substring(1) + ":") > 0) {
+            s = s.substring(1);
         }
         // trim text after "E"
         if (s.charAt(0) == 'E') {
@@ -2711,9 +2695,8 @@ public class YassTable extends JTable {
         }
         if (s.charAt(0) == '#') {
             int i = s.indexOf(':');
-            if (i >= 0 && i + 1 < s.length()) {
+            if (i >= 0 && (i + 1 < s.length() || singerNumber(s.substring(1)) > 0)) {
                 String tag = s.substring(1, i + 1);
-                String ss = s;
                 s = s.substring(i + 1).trim();
                 if (tag.equals("MP3:")) {
                     mp3 = s;
@@ -2738,18 +2721,10 @@ public class YassTable extends JTable {
                     vocals = s;
                 } else if (tag.equals("RELATIVE:")) {
                     isRelative = s.equalsIgnoreCase("yes") || s.equalsIgnoreCase("true");
-                } else if (tag.startsWith("DUETSINGERP") || (tag.startsWith("P") && NumberUtils.isDigits(
-                        tag.substring(1, 2)))) {
-                    try {
-                        int pIndex = tag.indexOf("P") + 1;
-                        int p = Integer.parseInt(String.valueOf(tag.charAt(pIndex))) - 1; // P1=[0], P2=[1], ...
-                        maxP = Math.max(maxP, p + 1);
-                        if (duetSingerNames[p] != null) { // duplicate
-                            tm.addRow("#", tag, s, "", "", YassRow.INVALID_LINE);
-                            return true;
-                        }
-                        duetSingerNames[p] = s;
-                    } catch (Exception e) {
+                } else if (singerNumber(tag) > 0) {
+                    int number = singerNumber(tag);
+                    if (tm.getCommentRow("P" + number + ":") != null ||
+                            tm.getCommentRow("DUETSINGERP" + number + ":") != null) {
                         tm.addRow("#", tag, s, "", "", YassRow.INVALID_LINE);
                         return true;
                     }
@@ -2797,7 +2772,7 @@ public class YassTable extends JTable {
             return true;
         }
 
-        if (handleDuets(s, n)) return true;
+        if (handlePlayerMarker(s)) return true;
 
         // convert invalid lines into comments
         if (s.charAt(0) != ':' && s.charAt(0) != '*' && s.charAt(0) != 'G' && s.charAt(0) != 'R' && s.charAt(
@@ -2883,23 +2858,20 @@ public class YassTable extends JTable {
         return true;
     }
 
-    private boolean handleDuets(String line, int numberOfPlayers) {
-        if (line.charAt(0) == 'P' && numberOfPlayers > 1) {
+    private boolean handlePlayerMarker(String line) {
+        if (line.charAt(0) == 'P' && line.length() > 1) {
             String pnum = line.substring(1).trim();
             try {
-                int currentPlayer = Integer.parseInt(pnum);
+                if (Integer.parseInt(pnum) < 0) throw new NumberFormatException(pnum);
                 relativePageBreak = 0;
 
-                if (prop.getUsFormatVersion().getNumericVersion() < 1d && prop.isLegacyDuet()) {
-                    tm.addRow("P", pnum, "", "", "", ""); // add space (not stored, see YassRow.toString)
+                if (prop.isLegacyDuet()) {
+                    tm.addRow("P", pnum, "", "", "", "");
                 } else {
                     tm.addRow("P" + pnum, "", "", "", "", "");
                 }
-                if (currentPlayer > 0) {
-                    maxP = Math.max(maxP, currentPlayer);
-                }
                 return true;
-            } catch (Exception e) {
+            } catch (NumberFormatException e) {
                 tm.addRow("#", line, "", "", "", YassRow.LINE_CUT);
                 return true;
             }
@@ -3962,7 +3934,7 @@ public class YassTable extends JTable {
 
     public int getFirstNoteRow() {
         int n = getRowCount();
-        if (n < 0) {
+        if (n == 0) {
             return -1;
         }
 
@@ -8934,7 +8906,7 @@ public class YassTable extends JTable {
             }
 
             outputStream.print(tempoLinesBefore(i, System.lineSeparator()));
-            s = s.replace(YassRow.SPACE, ' ');
+            if (!r.isComment()) s = s.replace(YassRow.SPACE, ' ');
             outputStream.println(s);
             // LOGGER.info(tm.getRowAt(i).toString());
         }
@@ -9198,32 +9170,18 @@ public class YassTable extends JTable {
         return clicks;
     }
 
-    /**
-     * Get singer name from DUETSINGERP[i+1].
-     *
-     * @return null if < 2 players or if not set
-     */
+    /** Singer accessors use zero-based indices for compatibility with the library. */
     public String getDuetSingerName(int i) {
-        int n = getPlayerCount();
-        if (n < 2 || i >= n || i < 0)
-            return null;
-        return duetSingerNames[i];
+        YassRow header = singers().get(i + 1);
+        return header == null ? null : header.getHeaderComment();
     }
 
-    /**
-     * Set singer name for DUETSINGERP[i+1]. Inserts row if missing, just before row #BPM.
-     *
-     * @return false if < 2 players or if index invalid
-     */
     public boolean setDuetSingerName(int i, String name) {
-        int n = getPlayerCount();
-        if (n < 2 || i >= n || i < 0)
-            return false;
-        duetSingerNames[i] = name;
-
-        YassRow r = tm.getCommentRow("DUETSINGERP" + (i + 1) + ":");
+        var roster = singers();
+        if (!roster.containsKey(i + 1)) return false;
+        YassRow r = roster.get(i + 1);
         if (r == null) {
-            r = new YassRow("#", "DUETSINGERP" + (i + 1) + ":", name, "", "");
+            r = new YassRow("#", "P" + (i + 1) + ":", name, "", "");
             YassRow bpm = tm.getCommentRow("BPM:");
             int k = bpm != null ? tm.getData().indexOf(bpm) : 0;
             tm.getData().insertElementAt(r, k);
@@ -9245,117 +9203,89 @@ public class YassTable extends JTable {
      * @return never null
      */
     public String getDuetSingerNamesAsString() {
-        int n = getPlayerCount();
-        if (n < 2)
-            return "";
-        StringBuilder sb = new StringBuilder();
-        for (int i = 0; i < n; i++) {
-            if (!sb.isEmpty())
-                sb.append('/');
-            String name = duetSingerNames[i];
-            sb.append(name != null ? name : "-");
+        var roster = singers();
+        if (roster.size() < 2) return "";
+        return roster.values().stream()
+                .map(row -> row == null ? "-" : StringUtils.defaultIfBlank(row.getHeaderComment(), "-"))
+                .collect(Collectors.joining("/"));
+    }
+
+    private YassTable singerWithSharedHeader() {
+        YassTable track = new YassTable();
+        track.init(prop);
+        for (YassRow row : getModelData()) {
+            if (!row.isComment()) break;
+            if (singerNumber(row.getHeaderCommentTag()) == 0) track.getModelData().add(new YassRow(row));
         }
-        return sb.toString();
+        track.setDir(getDir());
+        track.setFilename(getFilename());
+        track.encoding = encoding;
+        track.bpm = bpm;
+        track.gap = gap;
+        track.isRelative = isRelative();
+        track.setPreventRelativeToAbsoluteConversion(track.isRelative);
+        return track;
+    }
+
+    YassTable emptySinger() {
+        YassTable track = singerWithSharedHeader();
+        track.tempoMap = new TempoMap(bpm, Map.of());
+        track.duetPreamble = duetPreamble;
+        track.getModelData().add(new YassRow("E", "", "", "", ""));
+        return track;
     }
 
     /**
-     * Splits duet into tracks.
+     * Splits a song into individual singer tracks.
      *
-     * @return null if < 2 players
+     * @return null for a solo without explicit singer sections
      */
     public Vector<YassTable> splitTable() {
-        int trackCount = getPlayerCount();
-        if (trackCount < 2)
-            return null;
-        Vector<YassTable> trackTables;
-        try {
-            // create tables
-            trackTables = new Vector<>(trackCount);
-            for (int i = 0; i < trackCount; i++) {
-                YassTable t = new YassTable();
-                t.init(prop);
-                t.setDuetTrack(i + 1, getDuetSingerName(i));
-                t.setDuetTrackCount(trackCount);
-                trackTables.addElement(t);
-            }
-
-            // copy header
-            for (YassTable t : trackTables) {
-                Vector<YassRow> trackData = t.getModelData();
-                for (YassRow r : getModelData()) {
-                    UltrastarHeaderTag commentTag = UltrastarHeaderTag.getTag(r.getHeaderCommentTag());
-                    if (!r.isComment()) // stop after header
-                        break;
-                    if (commentTag == DUETSINGERP1 || commentTag == DUETSINGERP2 || commentTag == P1 ||
-                            commentTag == P2) {
-                        // remove track name
-                        continue;
-                    }
-                    trackData.addElement(new YassRow(r));
-                }
-                t.setDir(getDir());
-                t.setFilename(getFilename());
-                // The header was copied verbatim. Avoid rounding its BPM or gap via the UI setters.
-                t.bpm = bpm;
-                t.gap = gap;
-                t.isRelative = isRelative();
-                t.setPreventRelativeToAbsoluteConversion(t.isRelative);
-            }
-
-            // A shared section targets every singer in its mask. Keep each singer's
-            // changes separate even if two sections change tempo at the same beat.
-            var changes = new ArrayList<TreeMap<Integer, Double>>(trackCount);
-            for (int i = 0; i < trackCount; i++) changes.add(new TreeMap<>());
-            boolean firstBodyRow = true;
-            int mask = 0;
-            for (YassRow r : getModelData()) {
-                if (r.isComment()) continue;
-                if (firstBodyRow && !tempoMap.changes().isEmpty()) {
-                    if (r.isP()) {
-                        for (YassTable track : trackTables) track.duetPreamble = tempoMap.changes();
-                    } else {
-                        // Notes before any marker are shared, including their tempo changes.
-                        for (var map : changes) map.putAll(tempoMap.changes());
-                    }
-                }
-                firstBodyRow = false;
-                if (r.isP()) {
-                    String player = r.getBeat().isEmpty() ? r.getType().substring(1).trim() : r.getBeat();
-                    mask = Integer.parseInt(player);
-                }
-                if (r.isEnd()) {
-                    for (YassTable track : trackTables) {
-                        Vector<YassRow> trackData = track.getModelData();
-                        int lastIndex = trackData.size() - 1;
-                        YassRow last = trackData.elementAt(lastIndex);
-                        while (last.isPageBreak()) {
-                            trackData.removeElementAt(lastIndex--);
-                            if (lastIndex == 0)
-                                break;
-                            last = trackData.elementAt(lastIndex);
-                        }
-                        trackData.addElement(new YassRow(r));
-                    }
-                    continue;
-                }
-                for (int i = 0; i < trackCount; i++) {
-                    if (mask != 0 && (mask & (1 << i)) == 0) continue;
-                    Vector<YassRow> data = trackTables.get(i).getModelData();
-                    if (r.isP()) {
-                        changes.get(i).putAll(r.getSectionChanges());
-                    } else if (r.isNote() || (r.isPageBreak() && !data.isEmpty() && data.lastElement().isNote())) {
-                        data.add(new YassRow(r));
-                    }
-                }
-            }
-            for (int i = 0; i < trackCount; i++) {
-                trackTables.get(i).tempoMap = new TempoMap(bpm, changes.get(i));
-            }
-        } catch (Exception e) {
-            LOGGER.log(Level.INFO, e.getMessage(), e);
+        var roster = singers();
+        // Keep the last named part editable after removing all other singers.
+        if (roster.isEmpty() || (roster.size() == 1 && getModelData().stream().noneMatch(YassRow::isP))) {
             return null;
         }
-        return trackTables;
+        Vector<YassTable> tracks = new Vector<>(roster.size());
+        var indices = new HashMap<Integer, Integer>();
+        var changes = new ArrayList<TreeMap<Integer, Double>>();
+        for (var entry : roster.entrySet()) {
+            int number = entry.getKey();
+            YassTable track = singerWithSharedHeader();
+            track.setDuetTrack(number, entry.getValue() == null ? null : entry.getValue().getHeaderComment());
+            track.setDuetTrackCount(roster.size());
+            indices.put(number, tracks.size());
+            tracks.add(track);
+            changes.add(new TreeMap<>());
+        }
+
+        // Only the unmarked introduction and P0 are shared. Each positive Pn
+        // selects exactly one track, including when a singer returns later.
+        boolean firstBodyRow = true;
+        int player = 0;
+        for (YassRow row : getModelData()) {
+            if (row.isComment()) continue;
+            if (firstBodyRow) {
+                if (row.isP()) {
+                    for (YassTable track : tracks) track.duetPreamble = tempoMap.changes();
+                } else {
+                    for (var map : changes) map.putAll(tempoMap.changes());
+                }
+                firstBodyRow = false;
+            }
+            if (row.isP()) player = row.playerNumber();
+            boolean shared = player == 0 || row.isEnd();
+            int first = shared ? 0 : indices.get(player);
+            int limit = shared ? tracks.size() : first + 1;
+            for (int i = first; i < limit; i++) {
+                if (row.isP()) changes.get(i).putAll(row.getSectionChanges());
+                else if (row.isNoteOrPageBreak() || row.isEnd()) tracks.get(i).getModelData().add(new YassRow(row));
+            }
+        }
+        for (int i = 0; i < tracks.size(); i++) {
+            tracks.get(i).tempoMap = new TempoMap(bpm, changes.get(i));
+        }
+        return tracks;
     }
 
     // assure all tables share same gap/bpm/start/end
@@ -9387,7 +9317,7 @@ public class YassTable extends JTable {
     }
 
     public static YassTable mergeTables(Vector<YassTable> tables, YassProperties prop) {
-        if (tables == null || tables.size() < 2)
+        if (tables == null || tables.isEmpty() || (tables.size() == 1 && tables.firstElement().duetTrack < 1))
             return null;
         if (!sameBPM(tables)) throw new IllegalArgumentException("BPM");
         if (!sameGap(tables)) {
@@ -9404,11 +9334,13 @@ public class YassTable extends JTable {
             double gapMs = Double.MAX_VALUE;
             for (YassTable t : tables) {
                 YassRow r = t.getFirstNote();
+                if (r == null) continue;
                 int b = r.getBeatInt();
                 double ms = t.beatToMs(b);
                 if (gapMs > ms)
                     gapMs = ms;
             }
+            if (gapMs == Double.MAX_VALUE) gapMs = tables.firstElement().getGap();
             // set same gap on all tracks, recalculate beats
             for (YassTable t : tables) {
                 int rounded = 0;
@@ -9440,48 +9372,50 @@ public class YassTable extends JTable {
             }
         }
 
-        // copy header from first table
-        YassTable masterTable = tables.firstElement();
+        YassTable master = tables.firstElement();
+        boolean sameSong = tables.stream().allMatch(master::sharesDuetWith)
+                && tables.stream().map(YassTable::getDuetTrack).distinct().count() == tables.size();
+        return combineSingers(tables, tables.stream().map(YassTable::getDuetTrackName).toList(), sameSong, prop);
+    }
+
+    static YassTable createSingers(YassTable solo, List<String> names, boolean copyNotes, YassProperties prop) {
+        List<YassTable> parts = new ArrayList<>(names.size());
+        parts.add(solo);
+        parts.addAll(Collections.nCopies(names.size() - 1, copyNotes ? solo : solo.emptySinger()));
+        return combineSingers(parts, names, false, prop);
+    }
+
+    private static YassTable combineSingers(List<YassTable> tables, List<String> names, boolean sameSong,
+                                             YassProperties prop) {
+        YassTable masterTable = tables.getFirst();
         YassTable res = new YassTable();
         res.init(prop);
         res.setDir(masterTable.getDir());
         res.bpm = masterTable.bpm;
+        res.encoding = masterTable.encoding;
         res.gap = masterTable.gap;
         res.tempoMap = new TempoMap(res.bpm, masterTable.duetPreamble);
         Vector<YassRow> resData = res.getModelData();
         for (YassRow r : masterTable.getModelData()) {
             if (!r.isComment())
                 break;
-            resData.addElement(new YassRow(r));
+            if (singerNumber(r.getHeaderCommentTag()) == 0) resData.add(new YassRow(r));
         }
-        int i = 1;
-        String duetTag = determineDuetTag(prop);
-        for (YassTable t : tables) {
-            String name = t.getDuetTrackName();
-            res.duetSingerNames[i - 1] = name;
-            if (name != null && name.trim().length() > 0)
-                resData.addElement(new YassRow("#", duetTag + i + ":", name, "", ""));
-            i++;
+        String prefix = determineDuetTag(prop);
+        for (int i = 0; i < tables.size(); i++) {
+            int number = sameSong ? tables.get(i).duetTrack : i + 1;
+            resData.add(new YassRow("#", prefix + number + ":", StringUtils.defaultString(names.get(i)), "", ""));
         }
-
-        try {
-            // notes sorted by player
-            i = 1;
-            for (YassTable t : tables) {
-                res.maxP = i;
-                resData.addElement(YassRow.player(i, prop.isLegacyDuet(), t.tempoMap));
-                for (YassRow r : t.getModelData()) {
-                    if (r.isNoteOrPageBreak())
-                        resData.addElement(new YassRow(r));
-                }
-                i <<= 1;
+        for (int i = 0; i < tables.size(); i++) {
+            YassTable track = tables.get(i);
+            int number = sameSong ? track.duetTrack : i + 1;
+            resData.add(YassRow.player(number, prop.isLegacyDuet(), track.tempoMap));
+            for (YassRow row : track.getModelData()) {
+                if (row.isNoteOrPageBreak()) resData.add(new YassRow(row));
             }
-            resData.addElement(new YassRow("E", "", "", "", ""));
-            return res;
-        } catch (Exception e) {
-            LOGGER.log(Level.INFO, e.getMessage(), e);
         }
-        return null;
+        resData.add(new YassRow("E", "", "", "", ""));
+        return res;
     }
 
     private static String determineDuetTag(YassProperties prop) {
@@ -10080,6 +10014,10 @@ public class YassTable extends JTable {
         return duetTrackName;
     }
 
+    String singerLabel() {
+        return "P" + duetTrack + (StringUtils.isBlank(duetTrackName) ? "" : " · " + duetTrackName);
+    }
+
     /**
      * Set total number of tracks from corresponding duet file (see YassTable.splitTable)
      */
@@ -10320,6 +10258,7 @@ public class YassTable extends JTable {
         if (sheet == null) {
             return;
         }
+        if (timer != null) timer.cancel();
         int period = prop.getIntProperty("options_autosave_interval");
         if (period == 0) {
             LOGGER.fine("Autosave disabled");

@@ -21,6 +21,8 @@ package yass.options;
 import yass.I18;
 import yass.UltrastarHeaderTagVersion;
 
+import javax.swing.JLabel;
+
 /**
  * Description of the Class
  *
@@ -34,14 +36,19 @@ public class TagPanel extends OptionsPanel {
      * Gets the body attribute of the DirPanel object
      */
     public void addRows() {
+        boolean legacyFormat = getProperties().getUsFormatVersion().getNumericVersion() < 1d;
+        String trackNameTag = I18.get("options_tags_duetsinger");
+        if (legacyFormat) {
+            setLabelWidth(Math.max(getLabelWidth(), new JLabel(trackNameTag).getPreferredSize().width + 8));
+        }
         addText(I18.get("options_tags_lines"), "valid-lines");
         addComment(I18.get("options_tags_lines_comment"));
         addTextArea(I18.get("options_tags_comments"), "valid-tags", 4);
         addComment(I18.get("options_tags_comments_comment"));
         addChoice(I18.get("options_tags_compatibility"), UltrastarHeaderTagVersion.values(),
                   "ultrastar-format-version");
-        if (getProperties().getUsFormatVersion().getNumericVersion() < 1d ) {
-            addRadio(I18.get("options_tags_duetsinger"), "duetsinger-tag", "P|DUETSINGERP",
+        if (legacyFormat) {
+            addRadio(trackNameTag, "duetsinger-tag", "P|DUETSINGERP",
                      I18.get("options_tags_duetsinger_p") + "|" + I18.get("options_tags_duetsinger_duetsingerp"));
             addComment(I18.get("options_tags_duetsinger_comment"));
         }

@@ -21,6 +21,7 @@ package yass;
 
 import java.util.Arrays;
 import java.util.List;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 import static yass.UltrastarHeaderTagVersion.*;
@@ -117,6 +118,19 @@ public enum UltrastarHeaderTag {
 
     public String getTagName() {
         return this + ":";
+    }
+
+    private static final Pattern SINGER = Pattern.compile("(?:DUETSINGER)?P([1-9][0-9]*):");
+
+    /** Header tags include the trailing colon. Zero means this is not a singer header. */
+    public static int singerNumber(String tag) {
+        var match = SINGER.matcher(tag);
+        if (!match.matches()) return 0;
+        try {
+            return Integer.parseInt(match.group(1));
+        } catch (NumberFormatException invalid) {
+            return 0;
+        }
     }
 
     public static UltrastarHeaderTag getTag(String tagname) {

@@ -49,6 +49,22 @@ public class YassSheetInfo extends JPanel {
     private static final int msgBar = 14;
     private static final int txtBar = 32;
     private static final int sideBar = 16;
+    private static final int SINGER_WIDTH = 156;
+
+    static JScrollPane scrollableTracks(JPanel tracks) {
+        JScrollPane pane = new JScrollPane(tracks, JScrollPane.VERTICAL_SCROLLBAR_AS_NEEDED,
+                JScrollPane.HORIZONTAL_SCROLLBAR_NEVER) {
+            @Override
+            public Dimension getPreferredSize() {
+                Dimension size = super.getPreferredSize();
+                size.height = Math.min(size.height, 2 * (notesBar + msgBar + txtBar));
+                return size;
+            }
+        };
+        pane.setBorder(null);
+        pane.getVerticalScrollBar().setUnitIncrement(notesBar + msgBar + txtBar);
+        return pane;
+    }
     //private static final int selectBar = 20;
 
     private final YassSheetListener sheetListener;
@@ -130,7 +146,7 @@ public class YassSheetInfo extends JPanel {
                 //    isSelected = !isSelected;
                 //    repaint();
                 //}
-                final int trackNameWidth = sheet.getTableCount() > 1 ? 100 : 0;
+                final int trackNameWidth = singerWidth();
                 if (escalationHitRect != null && escalationHitRect.contains(e.getPoint())) {
                     toggleEscalation();
                 }
@@ -192,7 +208,7 @@ public class YassSheetInfo extends JPanel {
                     return;
                 }
                 setCursor(Cursor.getPredefinedCursor(Cursor.DEFAULT_CURSOR));
-                final int trackNameWidth = sheet.getTableCount() > 1 ? 100 : 0;
+                final int trackNameWidth = singerWidth();
                 if (escalationHitRect != null && escalationHitRect.contains(e.getPoint())) {
                     setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
                     if (hiliteCue != SHOW_ESCALATION) {
@@ -256,10 +272,20 @@ public class YassSheetInfo extends JPanel {
 
     @Override
     public String getToolTipText(MouseEvent event) {
+        YassTable singer = sheet.getTable(track);
+        if (singer != null && singer.getDuetTrack() > 0 && event.getY() < txtBar
+                && event.getX() < sideBar + SINGER_WIDTH) {
+            return singer.singerLabel();
+        }
         if (isActiveTrack() && escalationHitRect != null && escalationHitRect.contains(event.getPoint())) {
             return I18.get("edit_shift_arrow_escalation_tooltip");
         }
         return super.getToolTipText(event);
+    }
+
+    private int singerWidth() {
+        YassTable singer = sheet.getTable(track);
+        return singer != null && singer.getDuetTrack() > 0 ? SINGER_WIDTH : 0;
     }
 
     private Rectangle getOverviewRect() {
@@ -668,7 +694,7 @@ public class YassSheetInfo extends JPanel {
 
         int x = 0, y = txtBar;
         double rx, rx2, ry, rw;
-        final int trackNameWidth = sheet.getTableCount() > 1 ? 100 : 0;
+        final int trackNameWidth = singerWidth();
         final int hBar = msgBar + txtBar;
         final int w = getWidth() - 2* sideBar - 1;
         final int h = getHeight();
@@ -834,7 +860,7 @@ public class YassSheetInfo extends JPanel {
                     g3.drawString(s, x + (sx - sw) / 2, y + h - hBar + 12);
                 }
             }
-            else if (r.isEnd()) {
+            else if (r.isEnd() && page > 0) {
                 String s = "" + page;
                 int sw = g3.getFontMetrics().stringWidth(s);
                 int sx = (int)(rxFirstNoteOnPage + rxPrev + rwPrev);
@@ -859,16 +885,18 @@ public class YassSheetInfo extends JPanel {
         x = x + 6;
         y = txtBar - 3;
         if (trackNameWidth > 0) {
-            String name = table.getDuetTrackName();
-            int duetTrack = table.getDuetTrack();
-            if (duetTrack >= 0) {
-                if (name == null || name.length() < 1)
-                    name = "?";
-                int sw = g2.getFontMetrics().stringWidth(name);
-                if (sw > trackNameWidth && name.length() > 12)
-                    name = name.substring(0, 10) + "...";
-                g2.setColor(sheet.darkMode ? sheet.hiGrayDarkMode : sheet.HI_GRAY);
-                g2.drawString(duetTrack + ": " + name, x + 22, y);
+            if (table.getDuetTrack() > 0) {
+                String name = table.singerLabel();
+                FontMetrics metrics = g2.getFontMetrics();
+                if (metrics.stringWidth(name) > trackNameWidth - 22) {
+                    int end = name.length();
+                    while (end > 0 && metrics.stringWidth(name.substring(0, end) + "…") > trackNameWidth - 22) {
+                        end = name.offsetByCodePoints(end, -1);
+                    }
+                    name = name.substring(0, end) + "…";
+                }
+                g2.setColor(sheet.darkMode ? sheet.blackDarkMode : Color.DARK_GRAY);
+                g2.drawString(name, x + 22, y);
                 g2.drawOval(x, y - msgBar + 4, msgBar - 5, msgBar - 5);
                 g2.drawOval(x + 6, y - msgBar + 4, msgBar - 5, msgBar - 5);
             }

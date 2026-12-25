@@ -19,7 +19,6 @@
 package yass;
 
 import java.awt.*;
-import java.util.Arrays;
 import java.util.Vector;
 
 /**
@@ -38,11 +37,11 @@ public class YassUndoElement {
     public final int absolutePitchWindowStart;
     public final int absolutePitchWindowSpan;
     public final boolean isRelative, isSaved;
-    public final int duetTrack, duetTrackCount;
+    // Track numbers belong to the current roster, not the undo history of one part.
+    public final int duetTrackCount;
     public final String duetTrackName;
-    public final String[] duetSingerNames;
 
-    public YassUndoElement(Vector<YassRow> d, int[] r, Point p, double w, boolean absolutePitchViewEnabled, int absolutePitchWindowStart, int absolutePitchWindowSpan, double b, double g, double s, double e, double vg, boolean rel, boolean saved, int duetTrack, String duetTrackName, int duetTrackCount, String[] duetSingerNames, TempoMap tempoMap) {
+    public YassUndoElement(Vector<YassRow> d, int[] r, Point p, double w, boolean absolutePitchViewEnabled, int absolutePitchWindowStart, int absolutePitchWindowSpan, double b, double g, double s, double e, double vg, boolean rel, boolean saved, int duetTrackCount, String duetTrackName, TempoMap tempoMap) {
         data = d;
         this.tempoMap = tempoMap;
         selectedRows = r;
@@ -58,10 +57,8 @@ public class YassUndoElement {
         vgap = vg;
         isRelative = rel;
         isSaved = saved;
-        this.duetTrack = duetTrack;
-        this.duetTrackName = duetTrackName;
         this.duetTrackCount = duetTrackCount;
-        this.duetSingerNames = Arrays.copyOf(duetSingerNames, duetSingerNames.length);
+        this.duetTrackName = duetTrackName;
     }
 }
 

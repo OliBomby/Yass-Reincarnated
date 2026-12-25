@@ -784,7 +784,7 @@ public class YassAutoCorrect {
                         table.addMessage(YassRow.EMPTY_LINE);
                         continue;
                     }
-                    tagPos = YassRow.getValidTags().indexOf(" " + tag.substring(0, tagLength - 1) + " ");
+                    tagPos = YassRow.tagPosition(tag);
                     if (commentLength > 0 && tagPos < 0) {
                         currentRow.addMessage(YassRow.INVALID_TAG);
                         table.addMessage(YassRow.INVALID_TAG);

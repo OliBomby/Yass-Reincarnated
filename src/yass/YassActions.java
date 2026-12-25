@@ -2955,7 +2955,7 @@ public class YassActions implements DropTargetListener {
                 return;
             }
             boolean skipSaveConfirmation = getProperties() != null && getProperties().getBooleanProperty("quicksave");
-            if (table.getDuetTrackCount() > 0) {
+            if (table.getDuetTrackCount() > 1) {
                 if (!skipSaveConfirmation && JOptionPane.OK_OPTION != JOptionPane.showConfirmDialog(tab,
                                                                                                     MessageFormat.format(
                                                                                                             I18.get("edit_save_duet_msg"),
@@ -3009,64 +3009,11 @@ public class YassActions implements DropTargetListener {
                 exchangeTracks(new int[]{1, 0});
                 main.repaint();
             } else if (table.getDuetTrackCount() > 2) {
-                YassTable[] tracks = getOpenTables(table).toArray(new YassTable[0]);
-                JPanel grid = new JPanel(new GridLayout(tracks.length, 2));
-                final JComboBox[] nameCombo = new JComboBox[tracks.length];
-                final String[] prev = new String[1];
-                for (int i = 0; i < tracks.length; i++) {
-                    String[] names = new String[tracks.length];
-                    for (int j = 0; j < tracks.length; j++) {
-                        names[j] = (i + 1) + ": " + tracks[j].getDuetTrackName();
-                    }
-                    nameCombo[i] = new JComboBox(names);
-                    nameCombo[i].setName("cb" + i);
-                    nameCombo[i].setSelectedIndex(i);
-                    nameCombo[i].addItemListener(e1 -> {
-                        if (e1.getStateChange() == ItemEvent.DESELECTED) {
-                            prev[0] = e1.getItem().toString().substring(3);
-                        } else {
-                            String sel = e1.getItem().toString().substring(3);
-                            String cbName = ((JComboBox) e1.getSource()).getName();
-                            for (int j = 0; j < tracks.length; j++) {
-                                if (cbName.equals("cb" + j)) {
-                                    continue;
-                                }
-                                String sel2 = nameCombo[j].getSelectedItem().toString().substring(3);
-                                if (sel.equals(sel2)) {
-                                    nameCombo[j].setSelectedItem((j + 1) + ": " + prev[0]);
-                                }
-                            }
-                        }
-                    });
-                    grid.add(nameCombo[i]);
+                SingerPanel.Order panel = new SingerPanel.Order(getOpenTables(table));
+                if (JOptionPane.showConfirmDialog(tab, panel, I18.get("edit_tracks_exchange"),
+                        JOptionPane.OK_CANCEL_OPTION, JOptionPane.PLAIN_MESSAGE) == JOptionPane.OK_OPTION) {
+                    exchangeTracks(panel.indices());
                 }
-                JDialog dia = new JDialog(YassUtils.resolveDialogOwnerWindow(tab));
-                dia.setTitle(I18.get("edit_tracks_exchange"));
-                dia.setAlwaysOnTop(true);
-                dia.addWindowListener(new WindowAdapter() {
-                    public void windowClosing(WindowEvent e) {
-                        e.getWindow().dispose();
-                    }
-                });
-                dia.add("Center", grid);
-                JPanel buttons = new JPanel();
-                JButton b;
-                buttons.add(b = new JButton("Ok"));
-                b.addActionListener(e2 -> {
-                    dia.dispose();
-                    int[] order = new int[tracks.length];
-                    for (int j = 0; j < tracks.length; j++)
-                        order[j] = nameCombo[j].getSelectedIndex();
-                    exchangeTracks(order);
-                });
-                buttons.add(b = new JButton("Cancel"));
-                b.addActionListener(e2 -> dia.dispose());
-                dia.add("South", buttons);
-                dia.pack();
-                int w = 200;
-                dia.setSize(w, dia.getHeight());
-                dia.setLocationRelativeTo(main);
-                dia.setVisible(true);
             }
         }
     };
@@ -3103,6 +3050,7 @@ public class YassActions implements DropTargetListener {
         YassTable[] t = new YassTable[tracks.length];
         for (int i = 0; i < tracks.length; i++) {
             t[i] = new YassTable();
+            t[i].init(prop);
             t[i].loadTable(tracks[i], true);
         }
         for (int i = 0; i < tracks.length; i++) {
@@ -3235,7 +3183,19 @@ public class YassActions implements DropTargetListener {
             renameTrack();
         }
     };
-    private final Action deleteTrack = new AbstractAction(I18.get("edit_tracks_delete")) {
+    private final Action removeSinger = new AbstractAction(I18.get("edit_tracks_remove") + "...") {
+        public void actionPerformed(ActionEvent e) {
+            if (table == null || table.getDuetTrackCount() < 2) return;
+            YassTable singer = table;
+            String remove = I18.get("edit_tracks_remove");
+            String cancel = I18.get("tool_correct_cancel");
+            String message = MessageFormat.format(I18.get("edit_tracks_remove_confirm"), singer.singerLabel());
+            int choice = JOptionPane.showOptionDialog(tab, message, remove, JOptionPane.DEFAULT_OPTION,
+                    JOptionPane.WARNING_MESSAGE, null, new Object[]{remove, cancel}, cancel);
+            if (choice == 0 && singer == table) removeActiveSinger();
+        }
+    };
+    private final Action deleteTrack = new AbstractAction(I18.get("tool_tracks_delete_title")) {
         public void actionPerformed(ActionEvent e) {
             deleteTrack();
         }
@@ -4262,7 +4222,6 @@ public class YassActions implements DropTargetListener {
                 songHeader.reset();
             }
             YassTable lastTable = table;
-            table.removeAutoSave();
             closeAllTables();
             if (mp3 != null) {
                 mp3.closeSharedLine();
@@ -6575,6 +6534,7 @@ public class YassActions implements DropTargetListener {
             srcDialog = null;
         }
         disposeAutosaveFiles(openTables);
+        openTables.forEach(YassTable::removeAutoSave);
         openTables.clear();
         sheet.removeAll();
         setActiveTable(null);
@@ -6711,6 +6671,15 @@ public class YassActions implements DropTargetListener {
 
     private void updateTrackComponent() {
         int n = openTables.size();
+        boolean oneSong = n > 0 && openTables.firstElement().getDuetTrackCount() == n;
+        List<Action> shortcuts = List.of(activateTrack1, activateTrack2, activateTrack3, activateTrack4,
+                activateTrack5, activateTrack6, activateTrack7, activateTrack8);
+        for (int i = 0; i < shortcuts.size(); i++) {
+            String label = oneSong && i < n
+                    ? MessageFormat.format(I18.get("edit_tracks_goto"), openTables.get(i).getDuetTrack())
+                    : I18.get("mpop_tracks_" + (i + 1));
+            shortcuts.get(i).putValue(Action.NAME, label);
+        }
         for (int i = 0; i < n; i++)
             openTables.elementAt(i).setTableColor(getTableColor(i));
 
@@ -6754,7 +6723,7 @@ public class YassActions implements DropTargetListener {
     /**
      * Activate track (0 = track #1).
      *
-     * @param i 0-7
+     * @param i zero-based track index
      */
     public void activateTrack(int i) {
         int n = openTables.size();
@@ -6766,6 +6735,9 @@ public class YassActions implements DropTargetListener {
         boolean sameDuet = t.sharesDuetWith(table);
         int page = sameDuet ? -1 : t.getPageNumber(sheet.firstVisibleNote(i));
         setActiveTable(t);
+        if (trackComponent != null && i < trackComponent.getComponentCount()) {
+            trackComponent.scrollRectToVisible(trackComponent.getComponent(i).getBounds());
+        }
         updateActions();
 
         sheet.setActiveTable(table);
@@ -7403,13 +7375,16 @@ public class YassActions implements DropTargetListener {
         menu.add(reloadAll);
         menu.addSeparator();
         menu.add(openTrack);
+        menu.add(createDuet);
+        menu.add(removeSinger);
         menu.add(renameTrack);
         menu.add(exchangeTracks);
+        menu.addSeparator();
         menu.add(saveTrack);
         menu.add(saveTrackAs);
-        menu.add(createDuet);
         menu.add(saveDuetAs);
         menu.add(mergeTracks);
+        menu.addSeparator();
         menu.add(deleteTrack);
         menu.add(closeTrack);
         menu.add(closeAll);
@@ -9337,10 +9312,16 @@ public class YassActions implements DropTargetListener {
         redo.setEnabled(canRedo);
 
         renameTrack.setEnabled(isDuetTrack);
-        exchangeTracks.setEnabled(isDuetTrack);
+        boolean hasMultipleSingers = isDuetTrack && table.getDuetTrackCount() > 1;
+        exchangeTracks.putValue(Action.NAME, I18.get(isDuetTrack && table.getDuetTrackCount() == 2
+                ? "edit_tracks_swap" : "edit_tracks_exchange"));
+        exchangeTracks.setEnabled(hasMultipleSingers);
+        removeSinger.setEnabled(hasMultipleSingers);
         mergeTracks.setEnabled(isMoreThanOne);
+        saveTrackAs.putValue(Action.NAME, I18.get(isDuetTrack ? "edit_tracks_save_solo" : "edit_tracks_save"));
         saveTrackAs.setEnabled(isOpened);
-        createDuet.setEnabled(isOpened && canCreateDuetCurrentSong());
+        createDuet.putValue(Action.NAME, I18.get(isDuetTrack ? "edit_tracks_extend" : "edit_tracks_create_duet"));
+        createDuet.setEnabled(isOpened && (isDuetTrack || canCreateDuetCurrentSong()));
         saveDuetAs.setEnabled(isDuetTrack);
         deleteTrack.setEnabled(isOpened);
 
@@ -11819,12 +11800,9 @@ public class YassActions implements DropTargetListener {
             YassTable t = new YassTable();
             t.init(prop);
             t.loadFile(f);
-            int multi = t.getMaxP();
-            if (multi > 1) {
-                Vector<YassTable> tracks = t.splitTable();
-                if (tracks != null) {
-                    multis.addAll(tracks);
-                }
+            Vector<YassTable> tracks = t.splitTable();
+            if (tracks != null) {
+                multis.addAll(tracks);
             } else {
                 singles.add(t);
             }
@@ -12512,7 +12490,38 @@ public class YassActions implements DropTargetListener {
     }
 
     private void createDuet() {
-        createDuetForTable(table);
+        if (table.getDuetTrack() < 1) {
+            createDuetForTable(table);
+            return;
+        }
+        var tracks = getOpenTables(table);
+        int next = tracks.stream().mapToInt(YassTable::getDuetTrack).max().orElseThrow() + 1;
+        SingerPanel panel = new SingerPanel(next, "P" + table.getDuetTrack());
+        if (JOptionPane.showConfirmDialog(tab, panel, I18.get("edit_tracks_extend"),
+                JOptionPane.OK_CANCEL_OPTION, JOptionPane.PLAIN_MESSAGE) != JOptionPane.OK_OPTION) return;
+        addSingers(panel.names(), next, panel.copyNotes());
+    }
+
+    private void addSingers(List<String> names, int next, boolean copyNotes) {
+        YassTable source = table;
+        YassTable template = copyNotes ? source : source.emptySinger();
+        int firstNew = openTables.size();
+        for (String name : names) {
+            YassTable track = createNextTable();
+            track.setPreventUndo(true);
+            track.loadTable(template, true);
+            track.setDuetTrack(next++, name);
+            track.setPreventUndo(false);
+            track.setSaved(false);
+            track.resetUndo();
+            track.addUndo();
+            getAutoCorrect().checkData(track, false, true);
+        }
+        var tracks = getOpenTables(source);
+        for (YassTable track : tracks) track.setDuetTrackCount(tracks.size());
+        updateTrackComponent();
+        sheet.init();
+        SwingUtilities.invokeLater(() -> activateTrack(firstNew));
     }
 
     public void createDuetForSongFile(String songFilePath) {
@@ -12535,80 +12544,20 @@ public class YassActions implements DropTargetListener {
             return;
         }
 
-        JTextField p1Field = new JTextField();
-        JTextField p2Field = new JTextField();
-        JPanel panel = new JPanel(new GridBagLayout());
-        GridBagConstraints gbc = new GridBagConstraints();
-        gbc.insets = new Insets(4, 6, 4, 6);
-        gbc.anchor = GridBagConstraints.WEST;
-        gbc.fill = GridBagConstraints.HORIZONTAL;
+        SingerPanel panel = new SingerPanel(1, "P1");
+        if (JOptionPane.showConfirmDialog(tab, panel, I18.get("edit_tracks_create_duet_title"),
+                JOptionPane.OK_CANCEL_OPTION, JOptionPane.PLAIN_MESSAGE) != JOptionPane.OK_OPTION) return;
 
-        gbc.gridx = 0;
-        gbc.gridy = 0;
-        panel.add(new JLabel(I18.get("edit_tracks_create_duet_p1")), gbc);
-        gbc.gridx = 1;
-        gbc.weightx = 1.0;
-        panel.add(p1Field, gbc);
-
-        gbc.gridx = 0;
-        gbc.gridy = 1;
-        gbc.weightx = 0;
-        panel.add(new JLabel(I18.get("edit_tracks_create_duet_p2")), gbc);
-        gbc.gridx = 1;
-        gbc.weightx = 1.0;
-        panel.add(p2Field, gbc);
-
-        int result = JOptionPane.showConfirmDialog(tab,
-                                                   panel,
-                                                   I18.get("edit_tracks_create_duet_title"),
-                                                   JOptionPane.OK_CANCEL_OPTION,
-                                                   JOptionPane.PLAIN_MESSAGE);
-        if (result != JOptionPane.OK_OPTION) {
-            return;
-        }
-
-        String singer1 = StringUtils.trimToEmpty(p1Field.getText());
-        String singer2 = StringUtils.trimToEmpty(p2Field.getText());
-
-        YassTable duetTable = new YassTable();
-        duetTable.init(prop);
-        duetTable.loadTable(sourceTable, false);
-        duetTable.setBpmChanges(Map.of());
-
-        Vector<YassRow> sourceData = new Vector<>();
-        for (YassRow row : sourceTable.getModelData()) {
-            sourceData.add(new YassRow(row));
-        }
-
-        Vector<YassRow> targetData = duetTable.getModelData();
-        targetData.clear();
-        int bodyStart = 0;
-        while (bodyStart < sourceData.size() && sourceData.get(bodyStart).isComment()) {
-            targetData.add(new YassRow(sourceData.get(bodyStart)));
-            bodyStart++;
-        }
-
-        if (StringUtils.isNotBlank(singer1)) {
-            targetData.add(new YassRow("#", "P1:", singer1, "", ""));
-        }
-        if (StringUtils.isNotBlank(singer2)) {
-            targetData.add(new YassRow("#", "P2:", singer2, "", ""));
-        }
-
-        targetData.add(YassRow.player(1, false, sourceTable.getTempoMap()));
-        appendSoloBodyAsDuetTrack(targetData, sourceData, bodyStart);
-        targetData.add(YassRow.player(2, false, sourceTable.getTempoMap()));
-        appendSoloBodyAsDuetTrack(targetData, sourceData, bodyStart);
-        targetData.add(new YassRow("E", "", "", "", ""));
-
-        String duetTitle = StringUtils.defaultString(sourceTable.getTitle());
-        if (!duetTitle.endsWith(" [DUET]")) {
-            duetTitle = duetTitle + " [DUET]";
-        }
-        duetTable.setTitle(duetTitle);
-
-        String duetFilename = buildDuetFilename(sourceTable.getFilename());
-        String duetPath = sourceTable.getDir() + File.separator + duetFilename;
+        List<String> names = panel.names();
+        YassTable duetTable = YassTable.createSingers(sourceTable, names, panel.copyNotes(), prop);
+        String suffix = names.size() == 2 ? " [DUET]" : " [MULTI]";
+        String title = StringUtils.defaultString(sourceTable.getTitle());
+        duetTable.setTitle(StringUtils.appendIfMissing(title, suffix));
+        String base = FilenameUtils.removeExtension(StringUtils.defaultIfBlank(sourceTable.getFilename(), "Untitled.txt"));
+        String duetPath = new File(sourceTable.getDir(), base + suffix + ".txt").getPath();
+        if (new File(duetPath).exists() && JOptionPane.showConfirmDialog(tab,
+                I18.get("lib_tracks_merge_name_error_msg"), I18.get("edit_tracks_create_duet_title"),
+                JOptionPane.YES_NO_OPTION) != JOptionPane.YES_OPTION) return;
         if (!duetTable.storeFile(duetPath)) {
             return;
         }
@@ -12616,30 +12565,6 @@ public class YassActions implements DropTargetListener {
         if (isLibraryLoaded()) {
             SwingUtilities.invokeLater(this::refreshLibrary);
         }
-    }
-
-    private void appendSoloBodyAsDuetTrack(Vector<YassRow> targetData, Vector<YassRow> sourceData, int bodyStart) {
-        for (int i = bodyStart; i < sourceData.size(); i++) {
-            YassRow row = sourceData.get(i);
-            if (row.isEnd()) {
-                continue;
-            }
-            if (row.isP()) {
-                continue;
-            }
-            targetData.add(new YassRow(row));
-        }
-    }
-
-    private String buildDuetFilename(String originalFilename) {
-        String safeFilename = StringUtils.defaultIfBlank(originalFilename, "Untitled.txt");
-        if (safeFilename.toLowerCase(Locale.ROOT).endsWith(".txt")) {
-            safeFilename = safeFilename.substring(0, safeFilename.length() - 4);
-        }
-        if (!safeFilename.endsWith(" [DUET]")) {
-            safeFilename += " [DUET]";
-        }
-        return safeFilename + ".txt";
     }
 
     private void renameTrack() {
@@ -12651,10 +12576,10 @@ public class YassActions implements DropTargetListener {
         if (old == null) {
             old = "";
         }
-        String name = JOptionPane.showInputDialog(tab, I18.get("edit_tracks_rename_title"), old);
+        String name = JOptionPane.showInputDialog(tab, "P" + p + " · " + I18.get("edit_tracks_rename_title"), old);
         if (name != null) {
             name = name.trim();
-            if (name.length() > 1 && !name.equals(old)) {
+            if (!name.equals(old)) {
                 table.setDuetTrack(p, name);
                 table.setSaved(false);
                 table.addUndo();
@@ -12700,8 +12625,40 @@ public class YassActions implements DropTargetListener {
         }
     }
 
+    private void removeActiveSinger() {
+        if (table == null || table.getDuetTrack() < 1) return;
+        Vector<YassTable> tracks = getOpenTables(table);
+        int index = tracks.indexOf(table);
+        if (index < 0 || tracks.size() < 2) return;
+
+        YassTable removed = tracks.remove(index);
+        removed.removeAutoSave();
+        sheet.removeTable(removed);
+        openTables.remove(removed);
+        for (int i = 0; i < tracks.size(); i++) {
+            YassTable track = tracks.get(i);
+            track.setDuetTrack(i + 1, track.getDuetTrackName());
+            track.setDuetTrackCount(tracks.size());
+            track.setSaved(false);
+        }
+        if (index == 0) tracks.firstElement().initAutoSave();
+
+        YassTable next = tracks.get(Math.min(index, tracks.size() - 1));
+        updateTrackComponent();
+        activateTrack(openTables.indexOf(next));
+        if (errors != null) errors.setTable(next);
+        sheet.init();
+        sheet.repaint();
+        SwingUtilities.invokeLater(() -> {
+            int active = getActiveTrack();
+            if (table == next && active >= 0 && active < trackComponent.getComponentCount()) {
+                trackComponent.scrollRectToVisible(trackComponent.getComponent(active).getBounds());
+            }
+        });
+    }
+
     private void deleteTrack() {
-        if (table.getDuetTrack() > 0) {
+        if (table.getDuetTrackCount() > 1) {
             if (JOptionPane.OK_OPTION != JOptionPane.showConfirmDialog(tab,
                                                                        MessageFormat.format(
                                                                                I18.get("tool_tracks_delete_duet_msg"),
@@ -12730,6 +12687,7 @@ public class YassActions implements DropTargetListener {
 
     private void closeTrack() {
         for (YassTable t : getOpenTables(table)) {
+            t.removeAutoSave();
             sheet.removeTable(t);
             openTables.removeElement(t);
         }

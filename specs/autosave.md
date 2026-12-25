@@ -16,7 +16,7 @@ without interrupting the editing session.
   With autosave enabled, the first opportunity is 30 seconds after opening.
 - A changed song is backed up to `<song>.txt.bak`. Unchanged content is not
   repeatedly rewritten. Later edits make the song eligible for another backup.
-- Backups contain a consistent song, including the open tracks of a duet.
+- Backups contain a consistent song, including [every track](sequential-tracks.md).
   Writing a backup preserves the live notes, lyrics, tags, and manual save state.
 - Autosave preserves focus, selection, caret, scrolling, and active editing.
   A background backup failure does not open a blocking dialog.
@@ -35,7 +35,8 @@ without interrupting the editing session.
 - Open a song with a newer backup and accept restoration. The restored song
   contains the backup's changes, and `.old` retains the previous song file.
 - Decline restoration. The song file remains unchanged and the backup is removed.
-- Autosave an edited duet. Reopening the backup recovers both tracks together.
+- Edit only P3 in a four-track song. Reopening the backup recovers all four
+  tracks together, including the edit to P3.
 - Set the interval to 0. No periodic backup is written.
 
 ## Scope And Constraints

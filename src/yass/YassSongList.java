@@ -5584,7 +5584,7 @@ public class YassSongList extends JTable {
                 String line = inputStream.readLine();
                 while (line.startsWith("#")) {
                     String headerTag = line.substring(1, line.indexOf(":") + 1).toUpperCase();
-                    if (UltrastarHeaderTag.getTag(headerTag) != null) {
+                    if (UltrastarHeaderTag.getTag(headerTag) != null || UltrastarHeaderTag.singerNumber(headerTag) > 0) {
                         inputStream.close();
                         return true;
                     } else {

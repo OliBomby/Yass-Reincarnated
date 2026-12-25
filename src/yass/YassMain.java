@@ -746,7 +746,7 @@ public class YassMain extends JFrame {
 
         sheetInfoPanel = new JPanel(new GridLayout(1, 1));
         sheetInfoPanel.add(sheetInfo);
-        mainPanel.add(sheetInfoPanel, BorderLayout.SOUTH);
+        mainPanel.add(YassSheetInfo.scrollableTracks(sheetInfoPanel), BorderLayout.SOUTH);
 
         // dark mode buttons
         Border emptyBorder = BorderFactory.createCompoundBorder(

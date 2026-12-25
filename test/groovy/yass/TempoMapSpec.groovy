@@ -300,7 +300,7 @@ class TempoMapSpec extends Specification {
 
     def 'shared and repeated sections contribute changes only to their singers and keep the original preamble'() {
         given:
-        def table = song('B 0 90\nP3\nB 4 120\n: 4 1 0 both\nP1\nB 8 240\n: 8 2 0 one\nP2\nB 8 60\n: 8 4 0 two\nP1\nB 16 180\n: 16 2 0 more')
+        def table = song('B 0 90\nP0\nB 4 120\n: 4 1 0 both\nP1\nB 8 240\n: 8 2 0 one\nP2\nB 8 60\n: 8 4 0 two\nP1\nB 16 180\n: 16 2 0 more')
         def tracks = table.splitTable()
         def merged = YassTable.mergeTables(tracks, table.properties)
 
