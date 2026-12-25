@@ -46,6 +46,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Vector;
+import java.util.function.Consumer;
 import java.util.logging.Logger;
 
 @Getter
@@ -186,8 +187,6 @@ public class YassSheet extends JPanel implements YassPlaybackRenderer, Scrollabl
     boolean useSketching = false;
     boolean useSketchingPlayback = false;
     private AffineTransform identity = new AffineTransform();
-    private VolatileImage backVolImage = null;
-    private VolatileImage plainVolImage = null;
     String[] hNoteTable = new String[]{"C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "B", "H"};
     String[] bNoteTable = new String[]{"C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"};
     String[] actualNoteTable = bNoteTable;
@@ -308,6 +307,7 @@ public class YassSheet extends JPanel implements YassPlaybackRenderer, Scrollabl
     private int outgap = 0;
     private int cutBeat;
     private BufferedImage image;
+    private BufferedImage backBuffer;
     private boolean imageChanged = true;
     private int imageX = -1;
     private int imageY = -1;
@@ -326,7 +326,7 @@ public class YassSheet extends JPanel implements YassPlaybackRenderer, Scrollabl
 
     private boolean showNoteHeightNum = false;
     private Rectangle clip = new Rectangle();
-    private boolean refreshing = false;
+    private volatile boolean refreshing = false;
     private String equalsDigits = "";
     private boolean versionTextPainted = true;
     private final Vector<Long> tmpNotes = new Vector<>(1024);
@@ -334,7 +334,6 @@ public class YassSheet extends JPanel implements YassPlaybackRenderer, Scrollabl
     private List<PitchDetector.PitchData> recordingOverlayPitchData = Collections.emptyList();
     private List<Integer> recordingOverlayAmplitudeData = Collections.emptyList();
     private final Dimension dim = new Dimension(1000, 200);
-    private Graphics2D pgb = null;
     private int ppos = 0;
     private Point psheetpos = null;
     private boolean pisinterrupted = false;
@@ -2950,9 +2949,12 @@ public class YassSheet extends JPanel implements YassPlaybackRenderer, Scrollabl
             g2d.fillRect(0, 0, getWidth(), getHeight());
             return;
         }
-        if (table == null || rect == null || rect.size() < 1) {
-            return;
-        }
+        refreshSheet();
+        paintFrame(g, this::paintEditorOverlay);
+        paintMessage((Graphics2D) g);
+    }
+
+    private void refreshSheet() {
         int currentViewportY = getViewPositionY();
         if (verticalPitchViewMode == VerticalPitchViewMode.ABSOLUTE && currentViewportY != lastAbsoluteViewportY) {
             lastAbsoluteViewportY = currentViewportY;
@@ -2965,43 +2967,10 @@ public class YassSheet extends JPanel implements YassPlaybackRenderer, Scrollabl
             update();
         }
 
-        Graphics2D g2 = (Graphics2D) g;
-        if (isPlaying()) {
-            g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING,
-                    RenderingHints.VALUE_ANTIALIAS_OFF);
-        }
-
-        clip = getClipBounds();
-        if (image == null || image.getWidth() != clip.width
-                || image.getHeight() != clip.height) {
-            // do not use INT_RGB for width>2000 (sun bug_id=5005969)
-            // image = new BufferedImage(clip.width, clip.height,
-            // BufferedImage.TYPE_INT_ARGB);
-
-            image = g2.getDeviceConfiguration().createCompatibleImage(
-                    clip.width, clip.height, Transparency.TRANSLUCENT);
-            backVolImage = g2.getDeviceConfiguration()
-                    .createCompatibleVolatileImage(clip.width, clip.height,
-                            Transparency.OPAQUE);
-            plainVolImage = g2.getDeviceConfiguration()
-                    .createCompatibleVolatileImage(clip.width, clip.height,
-                            Transparency.OPAQUE);
-            imageChanged = true;
-        }
-
         refreshImage();
+    }
 
-        // http://weblogs.java.net/blog/chet/archive/2005/05/graphics_accele.html
-        // http://weblogs.java.net/blog/chet/archive/2004/08/toolkitbuffered.html
-        // http://today.java.net/pub/a/today/2004/11/12/graphics2d.html
-
-        Graphics2D gb = getBackBuffer().createGraphics();
-        gb.drawImage(getPlainBuffer(), 0, 0, null);
-        if (getPlainBuffer().contentsLost()) {
-            // setErrorMessage(bufferlost);
-            revalidate();
-        }
-
+    private void paintEditorOverlay(Graphics2D gb) {
         paintText(gb);
         if (showText) {
             paintPlayerText(gb);
@@ -3021,57 +2990,84 @@ public class YassSheet extends JPanel implements YassPlaybackRenderer, Scrollabl
         if (!live) {
             paintSketch(gb);
         }
-        gb.dispose();
-
-         paintBackBuffer(g2);
-
-          paintMessage(g2);
-      }
-
-    /**
-     * Gets the backBuffer attribute of the YassSheet object
-     *
-     * @return The backBuffer value
-     */
-    public VolatileImage getBackBuffer() {
-        return backVolImage;
     }
 
-    /**
-     * Gets the plainBuffer attribute of the YassSheet object
-     *
-     * @return The plainBuffer value
-     */
-    public VolatileImage getPlainBuffer() {
-        return plainVolImage;
+    private void paintFrame(Graphics target, Consumer<Graphics2D> paintOverlay) {
+        if (isRefreshing() || clip.isEmpty()) {
+            return;
+        }
+        BufferedImage frame = backBuffer;
+        BufferedImage sheet = image;
+        if (frame == null || sheet == null) {
+            return;
+        }
+        // Swing repaints and playback share the frame, but never a graphics context.
+        synchronized (frame) {
+            Graphics2D g = frame.createGraphics();
+            try {
+                g.drawImage(sheet, 0, 0, null);
+                paintOverlay.accept(g);
+            } finally {
+                g.dispose();
+            }
+            if (!isRefreshing() && frame == backBuffer) {
+                target.drawImage(frame, clip.x, clip.y, this);
+            }
+        }
     }
 
-    /**
-     * Description of the Method
-     */
+    private void drawPlaybackFrame(Consumer<Graphics2D> paintOverlay) {
+        Graphics target = getGraphics();
+        if (target == null) {
+            return;
+        }
+        try {
+            paintFrame(target, paintOverlay);
+        } finally {
+            target.dispose();
+        }
+    }
+
+    void drawMidiFrame() {
+        drawPlaybackFrame(g -> {
+            paintText(g);
+            paintPlayerPosition(g);
+        });
+    }
+
     public void refreshImage() {
+        if (table == null || rect == null || rect.isEmpty() || !(getParent() instanceof JViewport viewport)) {
+            repaint();
+            return;
+        }
         refreshing = true;
-        LOGGER.finest("YassSheet.refreshImage size=" + getWidth() + "x" + getHeight()
-                + " image=" + (image == null ? "null" : image.getWidth() + "x" + image.getHeight())
-                + " clip=" + (clip == null ? "null" : clip.width + "x" + clip.height));
-
-        if (image == null) {
+        try {
+            clip = viewport.getViewRect();
+            if (clip.isEmpty()) {
+                return;
+            }
+            if (image == null || image.getWidth() != clip.width || image.getHeight() != clip.height) {
+                // Keep both the clean sheet and the composed frame independent of the display surface.
+                image = new BufferedImage(clip.width, clip.height, BufferedImage.TYPE_INT_RGB);
+                backBuffer = new BufferedImage(clip.width, clip.height, BufferedImage.TYPE_INT_RGB);
+                imageChanged = true;
+            }
+            Graphics2D db = image.createGraphics();
+            try {
+                paintSheetBackground(db);
+            } finally {
+                db.dispose();
+            }
+        } finally {
             refreshing = false;
-            repaint();
-            return;
         }
-        if (table == null || rect == null || rect.size() < 1) {
-            refreshing = false;
-            repaint();
-            return;
-        }
+    }
 
-        Graphics2D db = image.createGraphics();
+    private void paintSheetBackground(Graphics2D db) {
         db.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
         db.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
         db.setRenderingHint(RenderingHints.KEY_RENDERING, RenderingHints.VALUE_RENDER_QUALITY);
 
-        clip = getClipBounds();
         db.setTransform(identity);
         db.setClip(0, 0, clip.width, clip.height);
         db.translate(-clip.x, -clip.y);
@@ -3126,18 +3122,6 @@ public class YassSheet extends JPanel implements YassPlaybackRenderer, Scrollabl
         imageChanged = false;
         imageX = clip.x;
         imageY = clip.y;
-
-        db.dispose();
-
-        Graphics2D gc = backVolImage.createGraphics();
-        gc.drawImage(image, 0, 0, null);
-        gc.dispose();
-
-        gc = plainVolImage.createGraphics();
-        gc.drawImage(image, 0, 0, null);
-        gc.dispose();
-
-        refreshing = false;
     }
 
     private boolean isRecordingStaticLayerActive() {
@@ -3208,100 +3192,6 @@ public class YassSheet extends JPanel implements YassPlaybackRenderer, Scrollabl
                 clip.x, clip.y, clip.x + clip.width, clip.y + clip.height,
                 sourceX, 0, sourceX + clip.width, clip.height,
                 null);
-    }
-
-    /**
-     * Description of the Method
-     *
-     * @param g Description of the Parameter
-     */
-    public synchronized void paintBackBuffer(Graphics2D g) {
-        final int MAX_TRIES = 5;
-        for (int i = 0; i < MAX_TRIES; i++) {
-
-            // switch (backVolImage.validate(g.getDeviceConfiguration())) {
-            switch (backVolImage.validate(getGraphicsConfiguration())) {
-                case VolatileImage.IMAGE_INCOMPATIBLE:
-                    backVolImage.flush();
-                    backVolImage = null;
-                    image.flush();
-                    image = null;
-                    plainVolImage.flush();
-                    plainVolImage = null;
-                    image = g.getDeviceConfiguration().createCompatibleImage(
-                            clip.width, clip.height, Transparency.TRANSLUCENT);
-                    backVolImage = g.getDeviceConfiguration()
-                            .createCompatibleVolatileImage(clip.width, clip.height,
-                                    Transparency.OPAQUE);
-                    plainVolImage = g.getDeviceConfiguration()
-                            .createCompatibleVolatileImage(clip.width, clip.height,
-                                    Transparency.OPAQUE);
-                    // backVolImage = createVolatileImage(clip.width, clip.height);
-                case VolatileImage.IMAGE_RESTORED:
-                    Graphics2D gc = backVolImage.createGraphics();
-                    gc.drawImage(image, 0, 0, Color.WHITE, null);
-                    gc.dispose();
-                    break;
-            }
-
-            g.drawImage(backVolImage, clip.x, clip.y, this);
-            if (!backVolImage.contentsLost()) {
-                return;
-            }
-            LOGGER.fine("contents lost (" + i + ")");
-        }
-        g.drawImage(image, clip.x, clip.y, clip.x + clip.width, clip.y
-                + clip.height, 0, 0, clip.width, clip.height, Color.WHITE, this);
-    }
-
-    /**
-     * Description of the Method
-     *
-     * @param g2 Description of the Parameter
-     * @param x Description of the Parameter
-     * @param y Description of the Parameter
-     * @param w Description of the Parameter
-     * @param h Description of the Parameter
-     */
-    public synchronized void paintBackBuffer(Graphics2D g2, int x, int y, int w,
-                                             int h) {
-        final int MAX_TRIES = 5;
-        for (int i = 0; i < MAX_TRIES; i++) {
-
-            // switch (backVolImage.validate(g.getDeviceConfiguration())) {
-            switch (backVolImage.validate(getGraphicsConfiguration())) {
-                case VolatileImage.IMAGE_INCOMPATIBLE:
-                    backVolImage.flush();
-                    backVolImage = null;
-                    image.flush();
-                    image = null;
-                    plainVolImage.flush();
-                    plainVolImage = null;
-                    image = g2.getDeviceConfiguration().createCompatibleImage(
-                            clip.width, clip.height, Transparency.TRANSLUCENT);
-                    backVolImage = g2.getDeviceConfiguration()
-                            .createCompatibleVolatileImage(clip.width, clip.height,
-                                    Transparency.OPAQUE);
-                    plainVolImage = g2.getDeviceConfiguration()
-                            .createCompatibleVolatileImage(clip.width, clip.height,
-                                    Transparency.OPAQUE);
-                    // backVolImage = createVolatileImage(clip.width, clip.height);
-                case VolatileImage.IMAGE_RESTORED:
-                    Graphics2D gc = backVolImage.createGraphics();
-                    gc.drawImage(image, 0, 0, Color.WHITE, null);
-                    gc.dispose();
-                    break;
-            }
-
-            g2.drawImage(backVolImage, clip.x + x, clip.y + y, clip.x + x + w,
-                    clip.y + y + h, x, y, x + w, y + h, this);
-            if (!backVolImage.contentsLost()) {
-                return;
-            }
-            LOGGER.fine("contents lost (" + i + ")");
-        }
-        g2.drawImage(image, clip.x, clip.y, clip.x + clip.width, clip.y
-                + clip.height, 0, 0, clip.width, clip.height, Color.WHITE, this);
     }
 
     /**
@@ -6477,7 +6367,7 @@ public class YassSheet extends JPanel implements YassPlaybackRenderer, Scrollabl
         return tmpNotes;
     }
 
-    public void paintTemporaryNotes() {
+    private void paintTemporaryNotes(Graphics2D frame) {
         if (actions == null || !actions.isRecording()) {
             return;
         }
@@ -6487,7 +6377,7 @@ public class YassSheet extends JPanel implements YassPlaybackRenderer, Scrollabl
             // covering the queue and causing visual flicker.
             return;
         }
-        Graphics2D g2 = backVolImage.createGraphics();
+        Graphics2D g2 = (Graphics2D) frame.create();
         int top = 0;
         int bottom = Math.max(top + 2, getStickyBandTopY() - clip.y - 2);
         int height = Math.max(2, bottom - top);
@@ -6549,18 +6439,18 @@ public class YassSheet extends JPanel implements YassPlaybackRenderer, Scrollabl
         g2.fillRect(cursorX, top, 2, height);
     }
 
-    public void paintRecordedNotes() {
+    private void paintRecordedNotes(Graphics2D frame) {
         if (recordingRollingMode && actions != null && actions.isRecording()) {
             return;
         }
         if (session == null)
             return;
-        Graphics2D g2 = backVolImage.createGraphics();
         YassTrack track = session.getTrack(0);
         Vector<YassPlayerNote> playerNotes = track.getPlayerNotes();
         int lastPlayerNote = playerNotes.size() - 1;
         if (lastPlayerNote < 0)
             return;
+        Graphics2D g2 = (Graphics2D) frame.create();
         g2.setStroke(medStroke);
         for (int playerNoteIndex = lastPlayerNote; playerNoteIndex >= 0; playerNoteIndex--) {
             YassPlayerNote playerNote = playerNotes.elementAt(playerNoteIndex);
@@ -8229,23 +8119,11 @@ public class YassSheet extends JPanel implements YassPlaybackRenderer, Scrollabl
         pisinterrupted = onoff;
     }
     public boolean preparePlayback(long inpoint_ms, long endpoint_ms) {
-        Graphics2D pg2 = (Graphics2D) getGraphics();
-        if (pg2 == null) {
+        Graphics target = getGraphics();
+        if (target == null) {
             return false;
         }
-        pg2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_OFF);
-        // g2.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING,
-        // RenderingHints.VALUE_TEXT_ANTIALIAS_OFF);
-        // g2.setRenderingHint(RenderingHints.KEY_RENDERING,
-        // RenderingHints.VALUE_RENDER_SPEED);
-
-        pgb = getBackBuffer().createGraphics();
-        // gb.setRenderingHint(RenderingHints.KEY_ANTIALIASING,
-        // RenderingHints.VALUE_ANTIALIAS_OFF);
-        // gb.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING,
-        // RenderingHints.VALUE_TEXT_ANTIALIAS_OFF);
-        // gb.setRenderingHint(RenderingHints.KEY_RENDERING,
-        // RenderingHints.VALUE_RENDER_SPEED);
+        target.dispose();
 
         ppos = playerPos >= 0 ? playerPos : toTimeline(inpoint_ms);
         playerPos = -1;
@@ -8259,8 +8137,6 @@ public class YassSheet extends JPanel implements YassPlaybackRenderer, Scrollabl
                 Thread.sleep(10);
             } catch (Exception ignored) { }
         }
-        // stalls sometimes in c.print:
-        // sheet.refreshImage();
         return true;
     }
 
@@ -8361,84 +8237,46 @@ public class YassSheet extends JPanel implements YassPlaybackRenderer, Scrollabl
                 setViewPosition(p);
             }
             recenterAbsolutePitchAfterPlaybackPageStep();
-            paintComponent(pgb);
+            refreshSheet();
             setPlaying(true);
             setTemporaryStop(false);
         }
-        if (isPlaybackInterrupted())
-            return;
-        if (!isRefreshing()) {
-            VolatileImage plain = getPlainBuffer();
-            if (showVideo()) {
-                BufferedImage img = videoFrame;
-                if (img != null) {
-                    int w = plain.getWidth();
-                    int h = plain.getHeight();
-                    int hh = (int) (w * 3 / 4.0);
-                    int yy = h / 2 - hh / 2;
-                    pgb.setColor(Color.WHITE);
-                    pgb.fillRect(0, 0, w, yy);
-                    pgb.fillRect(0, yy, w, h);
-                    pgb.drawImage(img, 0, yy, w, hh, null);
-                } else {
-                    pgb.drawImage(plain, 0, 0, null);
-                }
-                pgb.translate(-clip.x, 0);
-                paintLines(pgb);
-                paintPlainRectangles(pgb);
-                pgb.translate(clip.x, 0);
-            } else if (showBackground()) {
-                BufferedImage img = getBackgroundImage();
-                if (img != null) {
-                    int w = plain.getWidth();
-                    int h = plain.getHeight();
-                    int hh = (int) (w * 3 / 4.0);
-                    int yy = h / 2 - hh / 2;
-                    pgb.setColor(Color.WHITE);
-                    pgb.fillRect(0, 0, w, yy);
-                    pgb.fillRect(0, yy, w, h);
-                    pgb.drawImage(img, 0, yy, w, hh, null);
-                } else {
-                    pgb.drawImage(plain, 0, 0, null);
-                }
-                pgb.translate(-clip.x, 0);
-                paintLines(pgb);
-                paintPlainRectangles(pgb);
-                pgb.translate(clip.x, 0);
-            } else {
-                pgb.drawImage(plain, 0, 0, null);
-            }
-
-            if (getPlainBuffer().contentsLost())
-                setErrorMessage(I18.get("sheet_msg_buffer_lost"));
-            if (isPlaybackInterrupted())
-                return;
-            paintText(pgb);
-            if (isRecordingStaticLayerActive()) {
-                paintAbsoluteStickyOctaveLabels(pgb);
-            }
-            paintPlayerText(pgb);
-            boolean showActivePlaybackTrail = isRecordingStaticLayerActive();
-            paintPlayerPosition(pgb, showActivePlaybackTrail);
-            paintRecordingTapCursor(pgb);
-            if (playerPos < clip.x)
-                paintWait(pgb, (int) fromTimeline(clip.x - playerPos));
-            paintTemporaryNotes();
-            paintRecordedNotes();
-            paintMessage(pgb);
-
-            Graphics2D pg2 = (Graphics2D) getGraphics();
-            // Always blit the full back buffer to avoid stale pixels in the
-            // upper sheet area (timeline/sticky zones) after split/layout changes.
-            paintBackBuffer(pg2);
+        if (!isPlaybackInterrupted() && !isRefreshing()) {
+            drawPlaybackFrame(this::paintPlaybackOverlay);
         }
     }
 
-    public void finishPlayback() {
-        Graphics2D pg2 = (Graphics2D) getGraphics();
-        if (pg2 != null) {
-            pg2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+    private void paintPlaybackOverlay(Graphics2D g) {
+        if (showVideo() || showBackground()) {
+            BufferedImage img = showVideo() ? videoFrame : getBackgroundImage();
+            if (img != null) {
+                int height = (int) (clip.width * 3 / 4.0);
+                int y = clip.height / 2 - height / 2;
+                g.setColor(Color.WHITE);
+                g.fillRect(0, 0, clip.width, clip.height);
+                g.drawImage(img, 0, y, clip.width, height, null);
+            }
+            g.translate(-clip.x, 0);
+            paintLines(g);
+            paintPlainRectangles(g);
+            g.translate(clip.x, 0);
         }
+        paintText(g);
+        if (isRecordingStaticLayerActive()) {
+            paintAbsoluteStickyOctaveLabels(g);
+        }
+        paintPlayerText(g);
+        paintPlayerPosition(g, isRecordingStaticLayerActive());
+        paintRecordingTapCursor(g);
+        if (playerPos < clip.x) {
+            paintWait(g, (int) fromTimeline(clip.x - playerPos));
+        }
+        paintTemporaryNotes(g);
+        paintRecordedNotes(g);
+        paintMessage(g);
+    }
+
+    public void finishPlayback() {
         if (isLive()) {
             previewEdit(false);
             showVideo(false);

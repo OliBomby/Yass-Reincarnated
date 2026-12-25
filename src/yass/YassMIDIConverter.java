@@ -1708,8 +1708,6 @@ public class YassMIDIConverter implements DropTargetListener {
                     int p = sheet.toTimeline(t);
                     // sheet.scrollRectToVisible(new Rectangle(p,0,p,100));
 
-                    // /*
-                    Graphics2D g2 = (Graphics2D) sheet.getGraphics();
                     sheet.setPlayerPosition(p);
 
                     Rectangle clip = sheet.getClipBounds();
@@ -1719,20 +1717,7 @@ public class YassMIDIConverter implements DropTargetListener {
                         sheet.refreshImage();
                     }
 
-                    Graphics2D gb = sheet.getBackBuffer()
-                            .createGraphics();
-                    gb.drawImage(sheet.getPlainBuffer(), 0, 0, null);
-                    if (sheet.getPlainBuffer().contentsLost()) {
-                        sheet.setErrorMessage(I18.get("sheet_msg_buffer_lost"));
-                    }
-                    sheet.paintText(gb);
-                    sheet.paintPlayerPosition(gb);
-
-                    gb.dispose();
-
-                    sheet.paintBackBuffer(g2);
-                    // */
-                    // sheet.repaint();
+                    sheet.drawMidiFrame();
                 }
             }
 

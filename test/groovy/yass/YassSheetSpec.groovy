@@ -5,7 +5,9 @@ import spock.lang.Specification
 import javax.swing.JViewport
 import javax.swing.SwingUtilities
 import java.awt.image.BufferedImage
+import java.awt.Color
 import java.awt.Dimension
+import java.awt.Graphics
 import java.awt.Point
 import java.awt.event.MouseEvent
 
@@ -242,7 +244,72 @@ class YassSheetSpec extends Specification {
         right << [false, true]
     }
 
-    private static YassSheet scrollingSheet(boolean absolutePitch) {
+    def 'playback clears the previous cursor after #change'() {
+        given:
+        I18.setDefaultLanguage()
+        def previousZoomMode = YassTable.zoomMode
+
+        when:
+        SwingUtilities.invokeAndWait {
+            def screen = new BufferedImage(800, 420, BufferedImage.TYPE_INT_RGB)
+            def sheet = new YassSheet() {
+                @Override
+                Graphics getGraphics() {
+                    def g = screen.createGraphics()
+                    Point view = getViewPosition()
+                    g.translate(-view.@x, -view.@y)
+                    return g
+                }
+            }
+            scrollingSheet(false, sheet)
+            sheet.setColors(([Color.GRAY] * YassSheet.COLORSET_COUNT) as Color[])
+            def paintSheet = {
+                def g = sheet.graphics
+                try {
+                    sheet.paintComponent(g)
+                } finally {
+                    g.dispose()
+                }
+            }
+            paintSheet()
+            int left = sheet.viewPosition.x
+            long first = sheet.fromTimeline(left + 200)
+            long second = sheet.fromTimeline(left + advance)
+            int oldX = sheet.toTimeline(first) - left
+            assert sheet.preparePlayback(first, second + 1000)
+            sheet.updatePlayback(first)
+            assert screen.getRGB(oldX, 100) != sheet.image.getRGB(oldX, 100)
+
+            if (resize) {
+                sheet.parent.extentSize = new Dimension(720, 420)
+                paintSheet()
+            } else {
+                sheet.image.flush()
+                sheet.backBuffer.flush()
+            }
+            sheet.updatePlayback(second)
+            int newX = sheet.toTimeline(second) - (int) sheet.viewPosition.x
+            assert sheet.message == ''
+            assert screen.getRGB(oldX, 100) == sheet.image.getRGB(oldX, 100)
+            assert screen.getRGB(newX, 100) != sheet.image.getRGB(newX, 100)
+            def cursor = new Color(screen.getRGB(newX, 100))
+            assert cursor.red > cursor.green
+        }
+
+        then:
+        noExceptionThrown()
+
+        cleanup:
+        YassTable.zoomMode = previousZoomMode
+
+        where:
+        change                               | resize | advance
+        'flushing the display buffers'       | false  | 400
+        'resizing the editor'                | true   | 400
+        'a buffer flush and a page change'   | false  | 1200
+    }
+
+    private static YassSheet scrollingSheet(boolean absolutePitch, YassSheet sheet = new YassSheet()) {
         def table = new YassTable()
         table.addRow(new YassRow('#TITLE:Manual scrolling'))
         4.times { page ->
@@ -253,7 +320,6 @@ class YassSheetSpec extends Specification {
             table.addRow(new YassRow('-', (page * 32 + 24) as String, '', '', ''))
         }
         table.addRow(new YassRow('E', '', '', '', ''))
-        def sheet = new YassSheet()
         def viewport = new JViewport()
         viewport.setSize(800, 420)
         viewport.setExtentSize(new Dimension(800, 420))
