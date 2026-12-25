@@ -27,14 +27,16 @@ final class TempoEditor extends JPanel {
     private final JButton apply = new JButton(I18.get("create_lyrics_paste_apply"));
     private final JButton cancel = new JButton(I18.get("wizard_cancel"));
     private final YassTable song;
+    private final double playhead;
     private final int cursor;
     private TempoMap draft;
     private TempoEdit edit;
 
-    TempoEditor(YassTable song, int cursor) {
+    TempoEditor(YassTable song, double playhead) {
         super(new BorderLayout(0, 10));
         this.song = song;
-        this.cursor = Math.clamp(cursor, 0, TempoMap.MAX_BEAT);
+        this.playhead = playhead;
+        this.cursor = Math.clamp(Math.round(playhead), 0, TempoMap.MAX_BEAT);
         setBorder(BorderFactory.createEmptyBorder(14, 16, 12, 16));
         JPanel options = new JPanel(new GridLayout(0, 1));
         options.add(new JLabel(I18.get("tempo_hint")));
@@ -85,6 +87,8 @@ final class TempoEditor extends JPanel {
         refreshTimes();
         remove.setEnabled(false);
         grid.getSelectionModel().addListSelectionListener(e -> remove.setEnabled(grid.getSelectedRow() >= 0));
+        int active = song.getTempoMap().changes().headMap((int) Math.floor(playhead), true).size() - 1;
+        if (active >= 0) grid.setRowSelectionInterval(active, active);
         remove.addActionListener(e -> {
             int row = grid.getSelectedRow();
             if (row >= 0) rows.removeRow(row);
@@ -97,13 +101,18 @@ final class TempoEditor extends JPanel {
             int index = draft.changes().headMap(beat).size();
             rows.insertRow(index, new Object[]{Integer.toString(beat), TempoMap.format(draft.bpmAt(beat)), ""});
             grid.setRowSelectionInterval(index, index);
-            grid.scrollRectToVisible(grid.getCellRect(index, 1, true));
+            scrollToSelection();
             grid.editCellAt(index, 1);
             if (grid.getEditorComponent() instanceof JTextField field) {
                 field.requestFocusInWindow();
                 field.selectAll();
             }
         });
+    }
+
+    private void scrollToSelection() {
+        int row = grid.getSelectedRow();
+        if (row >= 0) grid.scrollRectToVisible(grid.getCellRect(row, 1, true));
     }
 
     private void installLivePreview() {
@@ -143,8 +152,8 @@ final class TempoEditor extends JPanel {
             draft = new TempoMap(song.getBPM(), changes);
             edit = new TempoEdit(song.getTempoMap(), song.getBPM(), draft, keepLater.isSelected());
             double position = keepLater.isSelected()
-                    ? edit.result().beat(song.getTempoMap().millis(cursor)) : cursor;
-            status.setText(I18.get("tempo_beat") + " " + Math.round(position) + "   ·   " +
+                    ? edit.result().beat(song.getTempoMap().millis(playhead)) : playhead;
+            status.setText(I18.get("tempo_beat") + " " + (int) Math.floor(position) + "   ·   " +
                     displayBpm(edit.result().bpmAt(position)) + " BPM");
         } catch (IllegalArgumentException invalid) {
             status.setText(I18.get(draft == null ? "tempo_invalid" : "tempo_cannot_fit"));
@@ -205,6 +214,7 @@ final class TempoEditor extends JPanel {
         });
         registerKeyboardAction(e -> dialog.dispose(), KeyStroke.getKeyStroke("ESCAPE"), WHEN_IN_FOCUSED_WINDOW);
         dialog.pack();
+        scrollToSelection();
         dialog.setLocationRelativeTo(owner);
         dialog.setVisible(true);
     }

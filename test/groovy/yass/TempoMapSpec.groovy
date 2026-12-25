@@ -112,12 +112,54 @@ class TempoMapSpec extends Specification {
         table.plainText.readLines().contains('B 12 240')
     }
 
+    def 'opening BPM changes selects the active section at playhead #playhead'() {
+        given:
+        def table = song('B 8 240\nB 16 60\n: 20 4 0 test')
+        when:
+        SwingUtilities.invokeAndWait {
+            def editor = new TempoEditor(table, playhead)
+            assert editor.grid.selectedRow == selected
+            assert editor.status.text.endsWith(expectedBpm + ' BPM')
+        }
+        then:
+        noExceptionThrown()
+
+        where:
+        playhead | selected | expectedBpm
+        7.9d     | -1       | '120'
+        8        | 0        | '240'
+        15.9d    | 0        | '240'
+        16       | 1        | '60'
+        40       | 1        | '60'
+    }
+
+    def 'a section past the first screen of BPM changes scrolls into view'() {
+        given:
+        def table = song((0..19).collect { "B ${it * 8} ${100 + it}" }.join('\n') + '\n: 160 4 0 test')
+        when:
+        SwingUtilities.invokeAndWait {
+            def editor = new TempoEditor(table, 114)
+            def grid = editor.grid
+            def viewport = grid.parent as JViewport
+            viewport.setSize(grid.preferredScrollableViewportSize)
+            viewport.doLayout()
+            assert grid.selectedRow == 14
+            def cell = grid.getCellRect(14, 1, true)
+            assert !viewport.viewRect.intersects(cell)
+            editor.scrollToSelection()
+            assert viewport.viewRect.contains(cell)
+        }
+        then:
+        noExceptionThrown()
+    }
+
     def 'editor can create the first point and remove the last without mutating the song'() {
         given:
         def table = song(': 0 4 0 test')
         when:
         SwingUtilities.invokeAndWait {
             def editor = new TempoEditor(table, 12)
+            assert editor.grid.selectedRow == -1
             def buttons = editor.components.findAll { it instanceof JPanel }
                     .collectMany { it.components.toList() }
                     .findAll { it instanceof JPanel }

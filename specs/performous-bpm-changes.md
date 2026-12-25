@@ -31,7 +31,9 @@ the notes, the audio and the beat grid when reopening a file.
   follow the active track. The editor identifies the track, and applying,
   undoing or redoing changes affects only that track.
 - **Changes…** beside the BPM field opens the list of beats, BPM values and
-  song timestamps. **Add** starts at the playhead or the next unused beat.
+  song timestamps. The dialog selects the change active at the playhead
+  and scrolls it into view. Before the first change, the header BPM applies
+  and no change is selected. **Add** starts at the playhead or the next unused beat.
   Users can edit the beat and BPM directly, or remove a selected change.
   Timestamps update as the user edits. Duplicate positions and invalid
   values prevent applying the draft. Cancel leaves the song unchanged.
@@ -69,6 +71,8 @@ the notes, the audio and the beat grid when reopening a file.
   shown by the ruler.
 - Add a change, edit its BPM, then cancel. No change is saved. Apply the
   same edit and undo it to return to the original grid.
+- With changes at beats 8 and 16, open **Changes…** just before beat 16.
+  Beat 8 is selected. Open it at beat 16 and beat 16 is selected instead.
 - At 120 BPM with a change at beat 24, insert 151 BPM at beat 8 with
   both options enabled. The preview shows 150 BPM and moves the next
   change to beat 28, still two seconds after beat 8. A note from beats

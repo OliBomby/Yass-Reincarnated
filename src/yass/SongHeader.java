@@ -483,8 +483,12 @@ public class SongHeader extends JPanel implements YassSheetListener {
             YassTable song = sheet.getTable();
             if (song == null) return;
             actions.interruptPlay();
-            int cursor = sheet.getPlayerPosition() < 0 ? 0 : sheet.timelineToBeat(sheet.getPlayerPosition());
-            new TempoEditor(song, cursor).showDialog(changes, actions);
+            int x = sheet.getPlayerPosition();
+            int nearest = x < 0 ? 0 : sheet.timelineToBeat(x);
+            // A snapped beat can land a fraction of a pixel before its exact time.
+            double playhead = x < 0 || x == sheet.beatToTimeline(nearest)
+                    ? nearest : song.msToBeatExact(sheet.fromTimelineExact(x));
+            new TempoEditor(song, playhead).showDialog(changes, actions);
         });
         bpmPanel.add(changes);
         bpmPanel.add(Box.createHorizontalGlue());
