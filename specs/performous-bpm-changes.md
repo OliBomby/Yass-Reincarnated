@@ -45,8 +45,10 @@ the notes, the audio and the beat grid when reopening a file.
 - **Keep later sections in sync** keeps later tempo changes, notes and page
   breaks at their original audio times when inserting or editing a tempo.
   The dialog previews the new beats and the nearest BPM that fits a whole
-  number of grid beats before the next change. The entered values remain
-  editable. With no following change, the requested BPM applies directly.
+  number of grid beats before the next change. Fitted tempos are saved
+  without tiny rounding errors. Unedited sections retain their original
+  precision. The entered values remain editable. With no following change,
+  the requested BPM applies directly.
   If the new positions cannot fit the grid, Apply is unavailable.
 - **Snap notes to original times** places note starts and ends in edited
   sections on the beats closest to their original audio times, keeping
@@ -78,6 +80,8 @@ the notes, the audio and the beat grid when reopening a file.
   change to beat 28, still two seconds after beat 8. A note from beats
   11 to 15 snaps to beats 12 to 17. A note starting at beat 24 moves
   to beat 28 and keeps its original start and end times after reopening.
+- If keeping later sections in sync gives a fitted tempo of `203.99999998`
+  BPM, applying the change and reopening the song shows `204` BPM.
 - In a duet with the same header, give P1 `B 8 240` and P2 `B 8 60`.
   P1's beat 16 and P2's beat 10 line up at 1750 ms. Switch tracks there.
   The playhead stays still and the editor shows the new beat. Edit only P2,

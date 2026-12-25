@@ -48,6 +48,11 @@ final class TempoEdit {
             // Preserve the exact stored BPM for sections whose grid did not change.
             double adjusted = singleTempo ? (count == span ? oldBpm : oldBpm * count / span)
                     : count * 15000d / duration;
+            if (adjusted != oldBpm || bpm != oldBpm) {
+                // Clean up near-decimal fits without truncating repeating BPMs needed for sync.
+                double rounded = Math.rint(adjusted * 1000d) / 1000d;
+                if (Math.abs(adjusted - rounded) <= 1e-7) adjusted = rounded;
+            }
             fitted.put(at, adjusted);
             at += (int) count;
         }

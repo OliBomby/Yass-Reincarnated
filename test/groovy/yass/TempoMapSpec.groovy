@@ -333,6 +333,25 @@ class TempoMapSpec extends Specification {
         table.modelData.findAll { it.note }.last().with { beatInt == 19 && lengthInt == 2 }
     }
 
+    def 'fitting a tempo removes tiny rounding errors from the applied and saved BPM'() {
+        given:
+        def table = song('B 8 101.99999999\nB 24 90.00000001\nB 32 60\n: 24 4 0 later')
+        def oldTime = table.beatToMs(24)
+
+        when:
+        SwingUtilities.invokeAndWait {
+            def editor = new TempoEditor(table, 8)
+            editor.grid.setValueAt('204', 0, 1)
+            assert editor.grid.getValueAt(0, 4) == '204'
+            assert editor.applyChanges()
+        }
+
+        then:
+        table.tempoMap.changes() == [8:204d, 40:90.00000001d, 48:60d]
+        table.plainText.readLines().contains('B 8 204')
+        Math.abs(table.beatToMs(40) - oldTime) < 0.001
+    }
+
     def 'fitting a slower tempo preserves fractional timing and affects only the edited singer'() {
         given:
         def tracks = song('P1\nB 8 127.5\nB 19 90.5\n: 12 6 0 middle\n: 19 2 0 later\nP2\n: 19 2 0 other').splitTable()
